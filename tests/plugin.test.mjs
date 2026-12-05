@@ -136,7 +136,7 @@ test("the plugin exports every function its manifest declares", () => {
   for (const name of ["search", "download", "status", "discard"]) assert.equal(typeof plugin.downloadSource[name], "function", name);
 });
 
-test("the plugin supplies upgrades, passes the user's current tier to the matcher, and says what format it offers", async () => {
+test("the plugin supplies upgrades and passes the user's current tier to the matcher; Tidal's AAC-only copies are never offered", async () => {
   assert.equal(manifest.downloadSource?.upgrades, true);
   const tidarr = await fakeTidarr({
     "GET /proxy/tidal/v1/search": () => ({ json: { tracks: { items: [
@@ -147,10 +147,11 @@ test("the plugin supplies upgrades, passes the user's current tier to the matche
   try {
     const track = { artist: "Bhimsen Joshi", title: "Raga Bilawal", album: "Maestro's Choice", durationMs: 907800 };
     const settings = settingsFor(tidarr.url);
-    const upgrade = await plugin.downloadSource.search({ settings, track, upgrade: { currentTier: "mp3-320" } });
-    assert.deepEqual(upgrade.map((entry) => [entry.id, entry.format]), [["386659154", "flac"]]);
-    const fresh = await plugin.downloadSource.search({ settings, track, upgrade: null });
-    assert.deepEqual(fresh.map((entry) => [entry.id, entry.format, entry.bitrate]), [["13013031", "m4a", 320], ["386659154", "flac", undefined]].sort((a, b) => 0));
+    for (const upgrade of [{ currentTier: "mp3-320" }, { currentTier: null }, null]) {
+      const offers = await plugin.downloadSource.search({ settings, track, upgrade });
+      assert.deepEqual(offers.map((entry) => [entry.id, entry.format]), [["386659154", "flac"]], JSON.stringify(upgrade));
+    }
+    assert.deepEqual(await plugin.downloadSource.search({ settings, track, upgrade: { currentTier: "flac-standard" } }), []);
   } finally {
     await tidarr.close();
   }

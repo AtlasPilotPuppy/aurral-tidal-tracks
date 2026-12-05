@@ -209,8 +209,9 @@ export function judge(track, candidate, config = {}) {
   return { ok: false, why: "the title does not match" };
 }
 
-// Aurral's quality tiers, best first (lib/qualityTiers.ts). Tidal's words for them: LOSSLESS is 16-bit FLAC, the HIRES_LOSSLESS tag is hi-res FLAC,
-// HIGH is AAC 320 kbps (some old Hindi recordings exist on Tidal only as that), LOW is AAC 96 kbps, which Aurral has no tier for.
+// Aurral's quality tiers, best first (lib/qualityTiers.ts). Tidal's words for them: LOSSLESS is 16-bit FLAC and the HIRES_LOSSLESS tag is hi-res FLAC.
+// "HIGH" is not what it says: every HIGH track fetched through Tidarr on 2026-12-04 (3 of 3, old Hindi classical series) came down as HE-AAC at
+// 96 kbps, in every Tidarr quality, which is below Aurral's lowest tier and worse than the yt-dlp copy. LOW and Atmos are no better.
 export const TIERS = ["flac-hires", "flac-standard", "mp3-320", "m4a-320", "mp3-256", "m4a-256", "mp3-192", "m4a-192", "mp3-128", "m4a-128"];
 
 // null when Tidal does not say, "too-low" for a quality below every tier.
@@ -219,8 +220,7 @@ export function tierOf(candidate) {
   const tags = (candidate?.tags ?? []).map((tag) => String(tag).toUpperCase());
   if (tags.includes("HIRES_LOSSLESS") || quality === "HI_RES_LOSSLESS" || quality === "HI_RES") return "flac-hires";
   if (quality === "LOSSLESS" || tags.includes("LOSSLESS")) return "flac-standard";
-  if (quality === "HIGH") return "m4a-320";
-  if (quality === "LOW" || tags.includes("DOLBY_ATMOS")) return "too-low";
+  if (quality === "HIGH" || quality === "LOW" || tags.includes("DOLBY_ATMOS")) return "too-low";
   return null;
 }
 

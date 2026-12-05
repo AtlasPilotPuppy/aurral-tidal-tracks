@@ -3,7 +3,7 @@ import { mkdir, readFile, readdir, rm, stat, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
-import { pickCandidates, searchQueries, tierOf } from "./match.js";
+import { pickCandidates, searchQueries } from "./match.js";
 
 const run = promisify(execFile);
 const AUDIO = /\.(flac|m4a|mp3|wav|ogg|opus)$/iu;
@@ -87,9 +87,6 @@ export async function findTracks(track, settings, fetchFn = fetch, upgrade = nul
 
 // What Aurral is offered. The title and artist are the requested ones word for word: the plugin vouches that this Tidal track is that
 // recording (it has judged the version and the length), and Aurral's own check still compares the length and the file afterwards.
-// Tidal says which it sells; a track it does not say anything about is the lossless file Tidarr's "max" asks for.
-const formatOf = (candidate) => (tierOf(candidate) === "m4a-320" ? { format: "m4a", bitrate: 320 } : { format: "flac" });
-
 export function toResult(track, entry) {
   const { candidate } = entry;
   const album = track.album || candidate.album || "";
@@ -99,7 +96,7 @@ export function toResult(track, entry) {
     artist: track.artist,
     album,
     durationMs: Math.round(candidate.duration * 1000),
-    ...formatOf(candidate),
+    format: "flac",
     data: { id: candidate.id, title: track.title, artist: track.artist, album, tidalTitle: candidate.title, tidalAlbum: candidate.album },
   };
 }
