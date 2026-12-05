@@ -114,6 +114,36 @@ test("a download is queued as a Tidarr item, and once finished the file is retag
   }
 });
 
+// Found live 2026-12-04: Tidal's file carries its own album's track number; retagged to the requested album it looked like a different
+// track of that album and Aurral refused it ("sibling-track-index").
+test("the file's track and disc numbers follow the request, not Tidal's own album", { skip: !hasFfmpeg }, async () => {
+  const root = await mkdtemp(path.join(tmpdir(), "tidal-tracks-"));
+  const downloads = path.join(root, "downloads");
+  let queue = [];
+  const tidarr = await fakeTidarr({
+    "POST /api/save": ({ body }) => { queue = [{ ...body.item, status: "finished" }]; return { status: 201 }; },
+    "GET /api/queue/list": () => ({ json: { queue } }),
+    "DELETE /api/remove": () => ({ status: 204 }),
+  });
+  const tags = (file) => Object.fromEntries(execFileSync("ffprobe", ["-v", "error", "-show_entries", "format_tags", "-of", "compact=p=0:nk=0", file]).toString().trim().split("|").map((pair) => pair.replace(/^tag:/u, "").split("=")));
+  try {
+    const config = readSettings(settingsFor(tidarr.url, { downloadsFolder: downloads }));
+    for (const [requested, expected] of [[{ trackNumber: 10, discNumber: 2 }, { track: "10", disc: "2" }], [{}, { track: undefined, disc: undefined }]]) {
+      const track = { artist: "Asha Bhosle", title: "Jane Kaisa Hai", album: "The Golden Collection", ...requested };
+      const result = toResult(track, { candidate: { id: "4455", title: "Jane Kaisa Hai", album: "Another Album", duration: 282 } });
+      const id = await saveTrack({ config, result, dataFolder: root, now: () => Math.floor(Date.now() + Math.random() * 1000) });
+      await mkdir(path.join(downloads, id, "x"), { recursive: true });
+      execFileSync("ffmpeg", ["-y", "-v", "error", "-f", "lavfi", "-i", "anullsrc=r=44100:cl=mono", "-t", "1", "-metadata", "track=3", "-metadata", "disc=1", path.join(downloads, id, "x", "03. Jane Kaisa Hai.flac")]);
+      const done = await checkTrack({ config, id, directory: path.join(root, "out"), dataFolder: root });
+      const found = tags(path.join(root, "out", done.path));
+      assert.deepEqual([found.track, found.disc], [expected.track, expected.disc], JSON.stringify(requested));
+    }
+  } finally {
+    await tidarr.close();
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
 test("a failed Tidarr item fails the download, and a discard removes what Tidarr still holds", async () => {
   const root = await mkdtemp(path.join(tmpdir(), "tidal-tracks-"));
   let queue = [{ id: "aurral-9-x1", status: "error", errorMessage: "rate limited" }];

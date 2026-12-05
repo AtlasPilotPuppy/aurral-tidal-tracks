@@ -97,7 +97,7 @@ export function toResult(track, entry) {
     album,
     durationMs: Math.round(candidate.duration * 1000),
     format: "flac",
-    data: { id: candidate.id, title: track.title, artist: track.artist, album, tidalTitle: candidate.title, tidalAlbum: candidate.album },
+    data: { id: candidate.id, title: track.title, artist: track.artist, album, trackNumber: track.trackNumber ?? null, discNumber: track.discNumber ?? null, tidalTitle: candidate.title, tidalAlbum: candidate.album },
   };
 }
 
@@ -128,7 +128,7 @@ export async function saveTrack({ config, result, dataFolder, fetchFn = fetch, n
   });
   const file = pendingFile(dataFolder, id);
   await mkdir(path.dirname(file), { recursive: true });
-  await writeFile(file, JSON.stringify({ trackId, title: result.data.title, artist: result.data.artist, album: result.data.album ?? "", savedAt: now() }));
+  await writeFile(file, JSON.stringify({ trackId, title: result.data.title, artist: result.data.artist, album: result.data.album ?? "", trackNumber: result.data.trackNumber ?? null, discNumber: result.data.discNumber ?? null, savedAt: now() }));
   return id;
 }
 
@@ -179,7 +179,10 @@ export async function checkTrack({ config, id, directory, dataFolder, fetchFn = 
   await mkdir(directory, { recursive: true });
   // The plugin vouches that this Tidal track IS the requested recording, so the file says so; the real source stays in the comment.
   const tags = [["title", meta.title], ["artist", meta.artist], ["album", meta.album]].filter(([, value]) => value);
-  await run("ffmpeg", ["-y", "-v", "error", "-i", source, "-vn", "-c", "copy", ...tags.flatMap(([key, value]) => ["-metadata", `${key}=${value}`]), "-metadata", `comment=tidal-tracks ${meta.trackId || id}`, path.join(directory, target)]);
+  // Tidal's track and disc numbers belong to Tidal's album. Under the requested album's name they would read as another track of it, which
+  // Aurral refuses ("sibling-track-index"), so they become the requested position, or go when the request has none (an empty value removes a tag).
+  const position = [["track", meta.trackNumber], ["disc", meta.discNumber]].map(([key, value]) => [key, Number(value) > 0 ? String(Number(value)) : ""]);
+  await run("ffmpeg", ["-y", "-v", "error", "-i", source, "-vn", "-c", "copy", ...[...tags, ...position].flatMap(([key, value]) => ["-metadata", `${key}=${value}`]), "-metadata", `comment=tidal-tracks ${meta.trackId || id}`, path.join(directory, target)]);
   await removeFromTidarr(config, id, fetchFn);
   await rm(pendingFile(dataFolder, id), { force: true });
   return { done: true, path: target };
