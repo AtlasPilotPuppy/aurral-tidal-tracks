@@ -124,16 +124,27 @@ function ambiguousIn(text) {
 }
 
 function artistNames(value) {
-  return words(value).filter((word) => !HONORIFICS.has(word));
+  return words(value).filter((word) => !HONORIFICS.has(word) && word !== "the");
 }
 
+const COLLAB = /\s*(?:[,;/&+]|\b(?:and|with|feat|featuring|ft|vs)\b\.?)\s*/iu;
+
+// A credit is the whole string and, when it lists several names ("Lata Mangeshkar & Mohammed Rafi"), each name in it.
+const creditNames = (value) => {
+  const text = String(value ?? "");
+  return [text, ...text.split(COLLAB)].map(artistNames).filter((names) => names.length);
+};
+
+// The same name word for word: "Hungarian Pink Floyd Show" is not "Pink Floyd", whatever words they share.
+const sameName = (left, right) =>
+  left.length === right.length && left.every((word) => right.some((found) => sameWord(word, found))) && right.every((found) => left.some((word) => sameWord(word, found)));
+
 export function namesArtist(requested, credits) {
-  const wanted = artistNames(requested);
-  if (!wanted.length) return false;
-  return (credits ?? []).some((credit) => {
-    const have = artistNames(credit);
-    return wanted.every((word) => have.some((found) => sameWord(word, found)));
-  });
+  const [whole, ...parts] = creditNames(requested);
+  if (!whole) return false;
+  const have = (credits ?? []).flatMap(creditNames);
+  // The request names one credited artist, or it lists several and every one of them is credited.
+  return have.some((names) => sameName(whole, names)) || (parts.length > 1 && parts.every((part) => have.some((names) => sameName(part, names))));
 }
 
 function coverage(wantedWords, foundWords) {

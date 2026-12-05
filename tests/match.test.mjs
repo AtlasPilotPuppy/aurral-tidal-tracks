@@ -44,6 +44,25 @@ test("a cover, tribute or another artist is refused (Kid A tribute albums)", () 
   assert.equal(judge(ask("Radiohead", "Creep", "Pablo Honey", 238), tidal(13, "Creep (Radiohead Cover)", "Ashly Thorn", "Creep Radiohead Cover", 238)).ok, false);
 });
 
+test("an act whose name only contains the artist's is another artist (Hungarian Pink Floyd Show, found live 2026-12-04)", () => {
+  const request = ask("Pink Floyd", "High Hopes", "The Division Bell", 512);
+  assert.equal(judge(request, tidal(30, "High Hopes", "Pink Floyd", "The Division Bell", 511)).ok, true);
+  const tribute = judge(request, tidal(31, "High Hopes", "Hungarian Pink Floyd Show", "On The Turning Away 2012", 512));
+  assert.equal(tribute.ok, false);
+  assert.match(tribute.why, /artist/);
+  assert.equal(judge(request, tidal(32, "High Hopes", ["Pink Floyd Tribute Orchestra"], "Symphonic Floyd", 512)).ok, false);
+});
+
+test("a credit that lists several names, and a request that does, still name the artist", () => {
+  const solo = ask("Lata Mangeshkar", "Lag Ja Gale", "Woh Kaun Thi", 270);
+  assert.equal(judge(solo, tidal(33, "Lag Ja Gale", "Lata Mangeshkar & Mohammed Rafi", "Woh Kaun Thi", 270)).ok, true);
+  const duet = ask("Lata Mangeshkar & Mohammed Rafi", "Lag Ja Gale", "Woh Kaun Thi", 270);
+  assert.equal(judge(duet, tidal(34, "Lag Ja Gale", ["Lata Mangeshkar", "Mohammed Rafi"], "Woh Kaun Thi", 270)).ok, true);
+  assert.equal(judge(duet, tidal(35, "Lag Ja Gale", "Asha Bhosle", "Woh Kaun Thi", 270)).ok, false);
+  assert.equal(judge(ask("The Beatles", "Help!", "Help!", 138), tidal(36, "Help!", "Beatles", "Help!", 138)).ok, true);
+  assert.equal(judge(ask("Simon & Garfunkel", "The Boxer", "Bridge over Troubled Water", 308), tidal(37, "The Boxer", "Simon & Garfunkel", "Bridge over Troubled Water", 308)).ok, true);
+});
+
 test("an honorific or spelling variant of the artist still names the artist (Pandit / Pt. Bhimsen Joshi)", () => {
   for (const credit of ["Pandit Bhimsen Joshi", "Pt. Bhimsen Joshi", "Bhimsen Joshi"]) {
     assert.equal(judge(ask("Bhimsen Joshi", "Raga Yaman", "x", 600), tidal(14, "Raga Yaman", credit, "x", 600)).ok, true, credit);
