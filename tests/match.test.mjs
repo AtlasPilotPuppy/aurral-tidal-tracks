@@ -1,0 +1,98 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { judge, pickCandidates, searchQueries, labelsOf } from "../match.js";
+
+const tidal = (id, title, artists, album, duration, extra = {}) => ({ id, title, artists: [].concat(artists), album, duration, ...extra });
+const ask = (artist, title, album, seconds) => ({ artist, title, album, durationMs: seconds == null ? null : seconds * 1000 });
+
+// Real cases. Each line names what it came from in the 2026-12 Tidal review.
+
+test("a remaster note in Tidal's title is not a different recording (Driver 8 (Remastered 2006))", () => {
+  const verdict = judge(ask("R.E.M.", "Driver 8", "Fables of the Reconstruction", 204), tidal(1, "Driver 8", "R.E.M.", "Driver 8", 203.8, { version: "Remastered 2006" }));
+  assert.equal(verdict.ok, true, verdict.why);
+});
+
+test("a title note and a small length drift are accepted when the song is the same (Harborcoat 234 -> 237 s)", () => {
+  assert.equal(judge(ask("R.E.M.", "Harborcoat", "Reckoning", 234), tidal(2, "Harborcoat", "R.E.M.", "Reckoning", 237)).ok, true);
+  assert.equal(judge(ask("Talking Heads", "(Nothing but) Flowers", "Naked", 334), tidal(3, "(Nothing But) Flowers", "Talking Heads", "Naked", 332, { version: "2005 Remaster" })).ok, true);
+});
+
+test("a named version is accepted only when the length agrees (Prove Yourself (Drill Version) 153 s)", () => {
+  assert.equal(judge(ask("Radiohead", "Prove Yourself", "Drill", 153), tidal(4, "Prove Yourself", "Radiohead", "Drill EP", 153, { version: "Drill Version" })).ok, true);
+  const far = judge(ask("Radiohead", "Prove Yourself", "Pablo Honey", 153), tidal(5, "Prove Yourself", "Radiohead", "Drill EP", 160, { version: "Drill Version" }));
+  assert.equal(far.ok, false);
+});
+
+test("a live, demo, alternate or Atmos take is not the studio recording", () => {
+  const studio = ask("Talking Heads", "Psycho Killer", "Talking Heads: 77", 261);
+  assert.match(judge(studio, tidal(6, "Psycho Killer (Live)", "Talking Heads", "Stop Making Sense (Live)", 265)).why, /live/);
+  assert.match(judge(ask("Talking Heads", "Warning Sign", "More Songs About Buildings and Food", 303), tidal(7, "Warning Sign (September 1975 Demo)", "Talking Heads", "Tentative Decisions: Demos & Outtakes", 293)).why, /demo/);
+  assert.match(judge(ask("Talking Heads", "Life During Wartime", "Fear of Music", 251), tidal(8, "Life During Wartime (Alternate Version)", "Talking Heads", "Fear of Music (Deluxe Version)", 249)).why, /alternate/);
+  assert.match(judge(ask("Talking Heads", "Burning Down the House", "Speaking in Tongues", 243), tidal(9, "Burning Down the House (Atmos Mix)", "Talking Heads", "Speaking in Tongues (Atmos Mix)", 243)).why, /atmos/);
+});
+
+test("a live album's own tracks match a request for that album, and a studio single does not fill a live album (Little America (live))", () => {
+  const onAlbum = judge(ask("Talking Heads", "Psycho Killer", "Stop Making Sense", 265), tidal(10, "Psycho Killer (Live)", "Talking Heads", "Stop Making Sense (Live)", 265));
+  assert.equal(onAlbum.ok, true, onAlbum.why);
+  const studioForLive = judge(ask("R.E.M.", "Radio Free Europe", "Little America (live)", 224), tidal(11, "Radio Free Europe", "R.E.M.", "Radio Free Europe (Original Hib-Tone Single)", 228));
+  assert.equal(studioForLive.ok, false);
+  assert.match(studioForLive.why, /live/);
+});
+
+test("a cover, tribute or another artist is refused (Kid A tribute albums)", () => {
+  assert.match(judge(ask("Radiohead", "Idioteque", "Kid A", 309), tidal(12, "Idioteque", "Vitamin String Quartet", "Strung Out on Kid A", 309)).why, /artist/);
+  assert.equal(judge(ask("Radiohead", "Creep", "Pablo Honey", 238), tidal(13, "Creep (Radiohead Cover)", "Ashly Thorn", "Creep Radiohead Cover", 238)).ok, false);
+});
+
+test("an honorific or spelling variant of the artist still names the artist (Pandit / Pt. Bhimsen Joshi)", () => {
+  for (const credit of ["Pandit Bhimsen Joshi", "Pt. Bhimsen Joshi", "Bhimsen Joshi"]) {
+    assert.equal(judge(ask("Bhimsen Joshi", "Raga Yaman", "x", 600), tidal(14, "Raga Yaman", credit, "x", 600)).ok, true, credit);
+  }
+});
+
+test("a long piece named differently on Tidal is the same recording when the length is the same (Yaman Kalyan 1275 s)", () => {
+  const request = ask("Bhimsen Joshi", "Yaman Kalyan", "A Rare Treat", 1275);
+  const named = tidal(15, "Khayal - Dayi Piya Bin Kaise Taroge - Pt Bhimsen Joshi", "Pt. Bhimsen Joshi", "A Rare Treat", 1275);
+  const verdict = judge(request, named);
+  assert.equal(verdict.ok, true, verdict.why);
+  assert.equal(verdict.how, "length");
+  assert.equal(judge(request, tidal(16, "Khayal - Dayi Piya Bin Kaise Taroge - Pt Bhimsen Joshi", "Pt. Bhimsen Joshi", "A Rare Treat", 1280)).ok, false);
+  // A short pop song is not matched on length alone: 3-minute songs by one artist coincide.
+  assert.equal(judge(ask("Talking Heads", "Stay Hungry", "More Songs", 217), tidal(17, "Wild Wild Life", "Talking Heads", "True Stories", 218)).ok, false);
+});
+
+test("a title that names a raga differently is matched by sound (Marwa / Marva, Raga dropped)", () => {
+  assert.equal(judge(ask("Bhimsen Joshi", "Raga Marwa", "x", 338), tidal(18, "Raga - Marva", "Pt. Bhimsen Joshi", "x", 338)).ok, true);
+});
+
+test("an unknown length is refused by default, and with the setting only an exact title that fits one recording is offered (Raga Marwa Shri)", () => {
+  const request = ask("Bhimsen Joshi", "Raga Marwa Shri, Raga Marwa", "Sangeet Amrit", null);
+  const marwa = [
+    tidal(20, "Raga Marwa [Alap]", "Pandit Bhimsen Joshi", "Unsung, Vol. 3", 98),
+    tidal(21, "Raga - Marwa - Guru Bin Gyan", "Pt. Bhimsen Joshi", "Unsung Raga's", 1128),
+    tidal(22, "Tarana(Raga - Marwa)", "Pt. Bhimsen Joshi", "Raga Fast Track", 338),
+  ];
+  assert.deepEqual(pickCandidates(request, marwa, {}), []);
+  assert.deepEqual(pickCandidates(request, marwa, { allowUnknownLength: true }), []);
+  const exact = ask("Bhimsen Joshi", "Raga Marwa", "Sangeet Amrit", null);
+  assert.deepEqual(pickCandidates(exact, marwa, { allowUnknownLength: true }), [], "two Marwa recordings of different lengths: nothing settles which");
+  const single = [tidal(23, "Raga Marwa", "Pt. Bhimsen Joshi", "x", 1128)];
+  assert.equal(pickCandidates(exact, single, { allowUnknownLength: true })[0].candidate.id, 23);
+});
+
+test("candidates are ranked by length first and only the best few are offered", () => {
+  const request = ask("Radiohead", "Creep", "Pablo Honey", 238);
+  const list = [1, 2, 3, 4, 5].map((n) => tidal(100 + n, "Creep", "Radiohead", `Album ${n}`, 238 + n));
+  const picked = pickCandidates(request, list, { maxResults: 2 });
+  assert.deepEqual(picked.map((entry) => entry.candidate.id), [101, 102]);
+});
+
+test("the search is made from the song and the artist without their notes", () => {
+  assert.deepEqual(searchQueries({ artist: "Pandit Bhimsen Joshi", title: "Raga Marwa (Alap) - Remastered 2006" }), ["Bhimsen Joshi Raga Marwa", "Raga Marwa"]);
+  assert.deepEqual(searchQueries({ artist: "R.E.M.", title: "Driver 8" }), ["R.E.M. Driver 8", "Driver 8"]);
+});
+
+test("version words that change the recording are found in any note", () => {
+  assert.deepEqual([...labelsOf("Live at the Olympia (Demo) acoustic")].sort(), ["acoustic", "demo", "live"]);
+  assert.deepEqual([...labelsOf("Remastered 2006 Deluxe Explicit")], []);
+});

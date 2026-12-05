@@ -1,0 +1,64 @@
+{
+  "id": "tidal-tracks",
+  "name": "Tidal (single tracks)",
+  "version": "0.1.0",
+  "api": 1,
+  "description": "Gets a single track from Tidal through your Tidarr when Aurral's album search missed it. It matches the recording, not the title: notes like \"Remastered 2006\" are ignored, a live, demo or Atmos take is refused, and a length that disagrees is refused.",
+  "uses": [
+    "Your Tidarr (searches Tidal and downloads one track through it)",
+    "ffmpeg (tags the file)"
+  ],
+  "priority": 15,
+  "settings": [
+    {
+      "key": "tidarrUrl",
+      "label": "Tidarr address",
+      "type": "text",
+      "required": true,
+      "help": "Where Aurral reaches Tidarr, the same address as in Settings > Downloads > Tidarr.",
+      "placeholder": "http://tidarr:8484"
+    },
+    {
+      "key": "tidarrApiKey",
+      "label": "Tidarr API key",
+      "type": "password",
+      "required": true,
+      "help": "Tidarr's own API key (Tidarr > Settings), the same one Aurral's Tidarr connection uses."
+    },
+    {
+      "key": "downloadsFolder",
+      "label": "Tidarr's finished downloads, as Aurral sees them",
+      "type": "text",
+      "help": "The folder where Aurral can read what Tidarr finished downloading. Leave empty to use /downloads.",
+      "placeholder": "/downloads"
+    },
+    {
+      "key": "quality",
+      "label": "Quality",
+      "type": "text",
+      "help": "max (lossless, up to hi-res), high, normal or low. Leave empty to use max.",
+      "placeholder": "max"
+    },
+    {
+      "key": "maxGapSeconds",
+      "label": "Length tolerance (seconds)",
+      "type": "number",
+      "help": "How far Tidal's length may differ from the track's, 1 to 10. Aurral refuses more than 10 anyway. Leave empty to use 10.",
+      "placeholder": "10"
+    },
+    {
+      "key": "allowUnknownLength",
+      "label": "Offer a track whose length is not known",
+      "type": "boolean",
+      "help": "Off by default: with no length there is nothing to tell two recordings of one name apart. When on, a track is offered only if its title matches exactly, carries no note, and one recording on Tidal fits. Aurral then sends it to review."
+    },
+    {
+      "key": "maxResults",
+      "label": "Results offered per track",
+      "type": "number",
+      "help": "How many Tidal tracks to offer for each track, 1 to 10. Leave empty to use 3.",
+      "placeholder": "3"
+    }
+  ],
+  "downloadSource": {}
+}

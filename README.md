@@ -1,0 +1,46 @@
+# Tidal (single tracks): an Aurral plugin
+
+Gets a **single track** from Tidal, through your own [Tidarr](https://github.com/cstaelen/tidarr), when Aurral's album search did not
+find it. Aurral's Tidal step works on whole albums; a track that Tidal files under another album, another spelling, or a deluxe edition
+fell through to Soulseek or YouTube. This source searches Tidal for the track itself and downloads just that file, as FLAC.
+
+It matches the **recording**, not the title:
+
+| On Tidal | What the plugin does |
+| --- | --- |
+| `Driver 8 (Remastered 2006)`, `Harborcoat` 237 s for 234 s, `(Nothing But) Flowers [2005 Remaster]` | Same song: accepted |
+| `Prove Yourself (Drill Version)` of the same length | Accepted only when the length agrees to 3 s |
+| `Psycho Killer (Live)`, `(Demo)`, `(Alternate Version)`, `(Atmos Mix)`, a cover or tribute | Refused unless the request is that version (a live album's own tracks match a request for that album) |
+| `Khayal - Dayi Piya Bin Kaise Taroge` for the MusicBrainz title `Yaman Kalyan`, same 1275 s | Accepted by length for a piece of 4 minutes or more, within 1 s |
+| A track with no length | Refused by default; see the setting below |
+
+Tested on 525 real tracks that had been fetched from Soulseek or YouTube: for 198 of them (38%) Tidal had the recording, and every one
+agreed with the downloaded file's length (within 3 s for 173, within 12 s for the rest). Aurral's own decision engine accepted or sent to
+verification all of them, and rejected none.
+
+## Install
+1. Aurral > Settings > Plugins > paste this repository's link, press Test, turn it on.
+2. Settings: Tidarr's address and API key (the same ones Aurral's Tidarr connection uses) and where Aurral sees Tidarr's finished
+   downloads (`/downloads` when Tidarr's `nzb_downloads` folder is mounted there, as in Aurral's own Tidarr setup).
+3. Priority: asks for **15** (after Tidarr's album search at 10, before Soulseek at 20). An installed plugin keeps its stored priority,
+   so change it on the plugin's page if you want another place in the chain. To stop Tidarr fetching a whole album for one track, set
+   Tidarr's *Album priority* to 10 and its *Track priority* lower in its own settings.
+
+## Settings
+- **Tidarr address**, **Tidarr API key**, **Tidarr's finished downloads** (`/downloads`), **Quality** (`max`, `high`, `normal`, `low`).
+- **Length tolerance**: how far Tidal's length may differ, 1 to 10 s (Aurral refuses more than 10 anyway).
+- **Offer a track whose length is not known** (off): with no length, two recordings with one name cannot be told apart (the ragas
+  `Raga Marwa [Alap]` at 98 s and `Raga Marwa` at 19 minutes). When on, a track is offered only if its title matches exactly, carries no
+  note, and exactly one recording on Tidal fits. Aurral then sends it to review.
+- **Results offered per track**: 1 to 10 (3).
+
+## Be aware
+- Needs a Tidarr signed in to a Tidal account; downloads use that account.
+- A download is queued in Tidarr, polled by Aurral every 15 s, then copied and tagged with the requested title, artist and album
+  (`ffmpeg -c copy`, no re-encode); the real Tidal id stays in the file's comment. Tidarr's own copy is removed afterwards.
+- The plugin vouches for the match and offers Aurral the requested title word for word; Aurral still compares the length and checks the
+  file, and refuses a track whose length differs by more than 10 s.
+- A Tidal search that cannot run (Tidarr down, key refused) is reported on the plugin's page, not as "nothing found".
+
+## Tests
+`node --test tests/*.test.mjs`. `scripts/replay.mjs <history.json>` scores the matcher against files you have already downloaded.
