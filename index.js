@@ -3,7 +3,7 @@ import { mkdir, readFile, readdir, rm, stat, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
-import { pickCandidates, searchQueries } from "./match.js";
+import { pickCandidates, searchQueries, tierOf } from "./match.js";
 
 const run = promisify(execFile);
 const AUDIO = /\.(flac|m4a|mp3|wav|ogg|opus)$/iu;
@@ -53,6 +53,8 @@ const toCandidate = (item) => ({
   album: item.album?.title ?? "",
   duration: Number(item.duration) || 0,
   popularity: Number(item.popularity) || 0,
+  audioQuality: item.audioQuality ?? null,
+  tags: item.mediaMetadata?.tags ?? [],
 });
 
 async function searchTidal(config, query, fetchFn) {
@@ -61,8 +63,8 @@ async function searchTidal(config, query, fetchFn) {
   return (body?.tracks?.items ?? []).map(toCandidate);
 }
 
-export async function findTracks(track, settings, fetchFn = fetch) {
-  const config = readSettings(settings);
+export async function findTracks(track, settings, fetchFn = fetch, upgrade = null) {
+  const config = { ...readSettings(settings), upgrade };
   need(config);
   const seen = new Map();
   const failures = [];
@@ -85,6 +87,9 @@ export async function findTracks(track, settings, fetchFn = fetch) {
 
 // What Aurral is offered. The title and artist are the requested ones word for word: the plugin vouches that this Tidal track is that
 // recording (it has judged the version and the length), and Aurral's own check still compares the length and the file afterwards.
+// Tidal says which it sells; a track it does not say anything about is the lossless file Tidarr's "max" asks for.
+const formatOf = (candidate) => (tierOf(candidate) === "m4a-320" ? { format: "m4a", bitrate: 320 } : { format: "flac" });
+
 export function toResult(track, entry) {
   const { candidate } = entry;
   const album = track.album || candidate.album || "";
@@ -94,7 +99,7 @@ export function toResult(track, entry) {
     artist: track.artist,
     album,
     durationMs: Math.round(candidate.duration * 1000),
-    format: "flac",
+    ...formatOf(candidate),
     data: { id: candidate.id, title: track.title, artist: track.artist, album, tidalTitle: candidate.title, tidalAlbum: candidate.album },
   };
 }
@@ -179,8 +184,8 @@ export default {
     return { message: `Tidal answered through Tidarr (${probe.length} results), finished downloads are visible at ${config.downloadsFolder}, and ffmpeg is available` };
   },
   downloadSource: {
-    async search({ settings, track }) {
-      const picked = await findTracks(track, settings);
+    async search({ settings, track, upgrade }) {
+      const picked = await findTracks(track, settings, fetch, upgrade ?? null);
       return picked.map((entry) => toResult(track, entry));
     },
     async download({ settings, result, dataFolder }) {

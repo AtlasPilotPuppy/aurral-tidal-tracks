@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { judge, pickCandidates, searchQueries, labelsOf } from "../match.js";
+import { judge, pickCandidates, searchQueries, labelsOf, tierOf } from "../match.js";
 
 const tidal = (id, title, artists, album, duration, extra = {}) => ({ id, title, artists: [].concat(artists), album, duration, ...extra });
 const ask = (artist, title, album, seconds) => ({ artist, title, album, durationMs: seconds == null ? null : seconds * 1000 });
@@ -114,4 +114,48 @@ test("the search is made from the song and the artist without their notes", () =
 test("version words that change the recording are found in any note", () => {
   assert.deepEqual([...labelsOf("Live at the Olympia (Demo) acoustic")].sort(), ["acoustic", "demo", "live"]);
   assert.deepEqual([...labelsOf("Remastered 2006 Deluxe Explicit")], []);
+});
+
+// Quality. Tidal sells some old Hindi recordings only as AAC ("HIGH", 320 kbps), and Aurral's tiers rank AAC 320 below MP3 320.
+const withQuality = (id, audioQuality, tags = [], extra = {}) => tidal(id, "Raga Bilawal", "Bhimsen Joshi", "Raga By Sunrise", 909, { audioQuality, tags, ...extra });
+
+test("Tidal's quality words are Aurral's tiers", () => {
+  assert.equal(tierOf(withQuality(1, "LOSSLESS", ["LOSSLESS"])), "flac-standard");
+  assert.equal(tierOf(withQuality(2, "LOSSLESS", ["LOSSLESS", "HIRES_LOSSLESS"])), "flac-hires");
+  assert.equal(tierOf(withQuality(3, "HIGH", [])), "m4a-320");
+  assert.equal(tierOf(withQuality(4, "LOW", [])), "too-low");
+  assert.equal(tierOf(withQuality(5, "LOW", ["DOLBY_ATMOS"])), "too-low");
+  assert.equal(tierOf(tidal(6, "x", "y", "z", 100)), null, "no quality given: unknown");
+});
+
+test("an upgrade is offered only when the Tidal track ranks above the file the user has (Raga Bilawal is AAC-only: no upgrade of an mp3-320)", () => {
+  const request = ask("Bhimsen Joshi", "Raga Bilawal", "Raga By Sunrise", 908);
+  const aac = withQuality(10, "HIGH");
+  const lossless = withQuality(11, "LOSSLESS", ["LOSSLESS"]);
+  const hires = withQuality(12, "LOSSLESS", ["LOSSLESS", "HIRES_LOSSLESS"]);
+  const offered = (current, ...list) => pickCandidates(request, list, { upgrade: { currentTier: current } }).map((entry) => entry.candidate.id);
+  assert.deepEqual(offered("mp3-320", aac), [], "AAC 320 is not above MP3 320");
+  assert.deepEqual(offered("mp3-320", aac, lossless), [11]);
+  assert.deepEqual(offered("m4a-128", aac), [10], "AAC 320 is above AAC 128");
+  assert.deepEqual(offered("flac-standard", lossless), []);
+  assert.deepEqual(offered("flac-standard", lossless, hires), [12]);
+  assert.deepEqual(offered("flac-hires", lossless, hires), []);
+  assert.deepEqual(offered(null, aac), [], "an unknown file is only upgraded by a lossless one");
+  assert.deepEqual(offered(null, aac, lossless), [11]);
+});
+
+test("a request that is not an upgrade takes any usable quality, but never an unusable one", () => {
+  const request = ask("Bhimsen Joshi", "Raga Bilawal", "Raga By Sunrise", 908);
+  const ids = (list) => pickCandidates(request, list, {}).map((entry) => entry.candidate.id);
+  assert.deepEqual(ids([withQuality(20, "HIGH")]), [20]);
+  assert.deepEqual(ids([withQuality(21, "LOW")]), []);
+  assert.deepEqual(ids([withQuality(22, "LOW", ["DOLBY_ATMOS"])]), []);
+  assert.deepEqual(ids([tidal(23, "Raga Bilawal", "Bhimsen Joshi", "Raga By Sunrise", 909)]), [23], "a track whose quality Tidal does not say is as before");
+});
+
+test("of two copies of one recording the better quality comes first", () => {
+  const request = ask("Talking Heads", "Psycho Killer", "Talking Heads: 77", 261);
+  const copy = (id, audioQuality, tags) => tidal(id, "Psycho Killer", "Talking Heads", "Talking Heads: 77", 261, { audioQuality, tags, popularity: id === 31 ? 99 : 1 });
+  const order = pickCandidates(request, [copy(31, "HIGH", []), copy(32, "LOSSLESS", ["LOSSLESS"])], {}).map((entry) => entry.candidate.id);
+  assert.deepEqual(order, [32, 31]);
 });

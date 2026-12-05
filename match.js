@@ -209,6 +209,34 @@ export function judge(track, candidate, config = {}) {
   return { ok: false, why: "the title does not match" };
 }
 
+// Aurral's quality tiers, best first (lib/qualityTiers.ts). Tidal's words for them: LOSSLESS is 16-bit FLAC, the HIRES_LOSSLESS tag is hi-res FLAC,
+// HIGH is AAC 320 kbps (some old Hindi recordings exist on Tidal only as that), LOW is AAC 96 kbps, which Aurral has no tier for.
+export const TIERS = ["flac-hires", "flac-standard", "mp3-320", "m4a-320", "mp3-256", "m4a-256", "mp3-192", "m4a-192", "mp3-128", "m4a-128"];
+
+// null when Tidal does not say, "too-low" for a quality below every tier.
+export function tierOf(candidate) {
+  const quality = String(candidate?.audioQuality ?? "").toUpperCase();
+  const tags = (candidate?.tags ?? []).map((tag) => String(tag).toUpperCase());
+  if (tags.includes("HIRES_LOSSLESS") || quality === "HI_RES_LOSSLESS" || quality === "HI_RES") return "flac-hires";
+  if (quality === "LOSSLESS" || tags.includes("LOSSLESS")) return "flac-standard";
+  if (quality === "HIGH") return "m4a-320";
+  if (quality === "LOW" || tags.includes("DOLBY_ATMOS")) return "too-low";
+  return null;
+}
+
+const rank = (tier) => (TIERS.includes(tier) ? TIERS.indexOf(tier) : TIERS.length);
+
+// A new file is wanted when Tidal's tier is usable and, for an upgrade, ranks above the file the user has. When Aurral does not know that
+// file's tier, only a lossless copy is surely better.
+function worthOffering(candidate, upgrade) {
+  const tier = tierOf(candidate);
+  if (tier === "too-low") return false;
+  if (!upgrade) return true;
+  if (!tier) return false;
+  const have = upgrade.currentTier;
+  return TIERS.includes(have) ? rank(tier) < rank(have) : rank(tier) <= rank("flac-standard");
+}
+
 // Every acceptable Tidal track for the request, best first. An unknown length is accepted only when one recording fits.
 export function pickCandidates(track, candidates, config = {}) {
   const maxResults = Math.max(1, Math.min(10, Math.round(Number(config.maxResults) || 3)));
@@ -218,9 +246,9 @@ export function pickCandidates(track, candidates, config = {}) {
     if (!candidate || seen.has(candidate.id)) continue;
     seen.add(candidate.id);
     const verdict = judge(track, candidate, config);
-    if (verdict.ok) accepted.push({ candidate, ...verdict });
+    if (verdict.ok && worthOffering(candidate, config.upgrade)) accepted.push({ candidate, ...verdict });
   }
-  accepted.sort((a, b) => b.score - a.score || (b.candidate.popularity ?? 0) - (a.candidate.popularity ?? 0));
+  accepted.sort((a, b) => b.score - a.score || rank(tierOf(a.candidate)) - rank(tierOf(b.candidate)) || (b.candidate.popularity ?? 0) - (a.candidate.popularity ?? 0));
   if (accepted.length && accepted[0].unknownLength) {
     const first = accepted[0].candidate.duration;
     if (accepted.some((entry) => Math.abs(entry.candidate.duration - first) > LIMITS.maxGapSeconds)) return [];
