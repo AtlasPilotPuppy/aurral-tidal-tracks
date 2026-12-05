@@ -15,16 +15,17 @@ It matches the **recording**, not the title:
 | A track with no length | Refused by default; see the setting below |
 
 Tested on 525 real tracks that had been fetched from Soulseek or YouTube: for 198 of them (38%) Tidal had the recording, and every one
-agreed with the downloaded file's length (within 3 s for 173, within 12 s for the rest). Aurral's own decision engine accepted or sent to
-verification all of them, and rejected none.
+agreed with the downloaded file's length (within 3 s for 173, within 12 s for the rest). Aurral's pre-download decision engine accepted or
+sent to verification all of them, and rejected none. Its post-download check (`validateDownloadedTrackFile`) was run on a real file as well.
 
 ## Install
 1. Aurral > Settings > Plugins > paste this repository's link, press Test, turn it on.
 2. Settings: Tidarr's address and API key (the same ones Aurral's Tidarr connection uses) and where Aurral sees Tidarr's finished
    downloads (`/downloads` when Tidarr's `nzb_downloads` folder is mounted there, as in Aurral's own Tidarr setup).
-3. Priority: asks for **15** (after Tidarr's album search at 10, before Soulseek at 20). An installed plugin keeps its stored priority,
-   so change it on the plugin's page if you want another place in the chain. To stop Tidarr fetching a whole album for one track, set
-   Tidarr's *Album priority* to 10 and its *Track priority* lower in its own settings.
+3. Priority: asks for **15**, which puts it after Tidarr's album search (priority 10) and before Soulseek (20). A track request then
+   goes through Tidarr's album route first, which can download whole albums that turn out not to hold the track. To search Tidal for the
+   single track first, give the plugin a priority **lower than every album source's** (for example 5): Aurral then asks it before it
+   tries the track's release. An installed plugin keeps its stored priority, so change it on the plugin's page.
 
 ## Settings
 - **Tidarr address**, **Tidarr API key**, **Tidarr's finished downloads** (`/downloads`), **Quality** (`max`, `high`, `normal`, `low`).
@@ -40,6 +41,11 @@ verification all of them, and rejected none.
   (`ffmpeg -c copy`, no re-encode); the real Tidal id stays in the file's comment. Tidarr's own copy is removed afterwards.
 - The plugin vouches for the match and offers Aurral the requested title word for word; Aurral still compares the length and checks the
   file, and refuses a track whose length differs by more than 10 s.
+- Tidarr's queue list does not reliably show a download that is waiting its turn: with several tracks saved close together it lists
+  only the last one and still downloads the rest. The plugin therefore treats a missing item as "still waiting", takes the folder as the
+  evidence, hands a file over only once its size has stopped changing, and gives up after 15 minutes with no file.
+- Tidal's file carries its own album's track and disc numbers. They are replaced by the requested ones (or removed when the request has
+  none), because under the requested album's name they would read as another track of it and Aurral would refuse the file.
 - A Tidal search that cannot run (Tidarr down, key refused) is reported on the plugin's page, not as "nothing found".
 - Only lossless Tidal files are offered. Tidal labels some old recordings (many Hindi classical series) `HIGH`, but through Tidarr every
   one fetched (3 of 3, at any Tidarr quality) arrived as HE-AAC at 96 kbps, below Aurral's lowest quality tier, so `HIGH`, `LOW` and Dolby
