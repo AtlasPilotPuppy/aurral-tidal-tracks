@@ -41,6 +41,12 @@ verification all of them, and rejected none.
 - The plugin vouches for the match and offers Aurral the requested title word for word; Aurral still compares the length and checks the
   file, and refuses a track whose length differs by more than 10 s.
 - A Tidal search that cannot run (Tidarr down, key refused) is reported on the plugin's page, not as "nothing found".
+- Only lossless Tidal files are offered. Tidal labels some old recordings (many Hindi classical series) `HIGH`, but through Tidarr every
+  one fetched (3 of 3, at any Tidarr quality) arrived as HE-AAC at 96 kbps, below Aurral's lowest quality tier, so `HIGH`, `LOW` and Dolby
+  Atmos copies are never offered.
+- The plugin supplies quality upgrades: it offers a track only when it ranks above the file the user has (an MP3 320 or a 128 kbps AAC
+  becomes FLAC; a standard FLAC becomes a hi-res FLAC). When Aurral does not know the current file's quality, only a lossless copy is offered.
+- A credit must be the requested artist and nothing else: a tribute act or a cover band whose name contains the artist's is another artist.
 
 ## Tests
 `node --test tests/*.test.mjs`. `scripts/replay.mjs <history.json>` scores the matcher against files you have already downloaded.
