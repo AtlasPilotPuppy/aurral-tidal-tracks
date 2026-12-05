@@ -128,7 +128,7 @@ export async function saveTrack({ config, result, dataFolder, fetchFn = fetch, n
   });
   const file = pendingFile(dataFolder, id);
   await mkdir(path.dirname(file), { recursive: true });
-  await writeFile(file, JSON.stringify({ trackId, title: result.data.title, artist: result.data.artist, album: result.data.album ?? "" }));
+  await writeFile(file, JSON.stringify({ trackId, title: result.data.title, artist: result.data.artist, album: result.data.album ?? "", savedAt: now() }));
   return id;
 }
 
@@ -142,15 +142,38 @@ async function removeFromTidarr(config, id, fetchFn) {
   await rm(path.join(config.downloadsFolder, id), { recursive: true, force: true }).catch(() => {});
 }
 
-export async function checkTrack({ config, id, directory, dataFolder, fetchFn = fetch }) {
+// Tidarr's queue list cannot be trusted to show a download that is waiting its turn: with several tracks saved close together it lists only the
+// last and still downloads the others, their folders appearing in turn (seen live 2026-12-04, 13 saves, 11 of them "lost" and then killed by
+// the discard that followed). A missing item is therefore not a failure. The folder is the evidence, and only a long wait with no file is.
+const GIVE_UP_MS = 15 * 60_000;
+
+async function readPending(dataFolder, id) {
+  return JSON.parse(await readFile(pendingFile(dataFolder, id), "utf8").catch(() => "{}"));
+}
+
+// When it was saved: the marker says, and the id (`aurral-<track>-<base36 time>`) says it too for a marker that does not.
+const savedAtOf = (meta, id) => Number(meta.savedAt) || parseInt(String(id).split("-").pop(), 36) || 0;
+
+export async function checkTrack({ config, id, directory, dataFolder, fetchFn = fetch, now = Date.now }) {
   if (!safeId(id)) throw new Error("This is not a download of this plugin");
   const item = await queueItem(config, id, fetchFn);
   if (item?.status === "error") throw new Error(`Tidarr could not download the track${item.errorMessage ? `: ${String(item.errorMessage).slice(0, 120)}` : ""}`);
-  const files = await audioFiles(path.join(config.downloadsFolder, id));
-  if (!item && !files.length) throw new Error("Tidarr no longer lists the download");
   if (item && item.status !== "finished") return { done: false };
-  if (!files.length) throw new Error("Tidarr finished but left no audio file");
-  const meta = JSON.parse(await readFile(pendingFile(dataFolder, id), "utf8").catch(() => "{}"));
+  const meta = await readPending(dataFolder, id);
+  const files = await audioFiles(path.join(config.downloadsFolder, id));
+  if (!files.length) {
+    if (item) throw new Error("Tidarr finished but left no audio file");
+    if (now() - savedAtOf(meta, id) > GIVE_UP_MS) throw new Error("Tidarr has no file for this download");
+    return { done: false };
+  }
+  if (!item) {
+    // Not listed, so nothing says the file is complete: wait until it has stopped growing between two looks.
+    const size = (await Promise.all(files.map((file) => stat(file).then((entry) => entry.size)))).reduce((sum, bytes) => sum + bytes, 0);
+    if (meta.size !== size) {
+      await writeFile(pendingFile(dataFolder, id), JSON.stringify({ ...meta, size })).catch(() => {});
+      return { done: false };
+    }
+  }
   const source = files[0];
   const target = `${meta.trackId || id}${path.extname(source) || ".flac"}`;
   await mkdir(directory, { recursive: true });

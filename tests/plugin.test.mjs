@@ -124,7 +124,49 @@ test("a failed Tidarr item fails the download, and a discard removes what Tidarr
     await dropTrack({ config, id: "aurral-9-x1", dataFolder: root });
     assert.equal(queue.length, 0);
     await assert.rejects(checkTrack({ config, id: "../etc", directory: root, dataFolder: root }), /not a download of this plugin/u);
-    await assert.rejects(checkTrack({ config, id: "aurral-9-gone", directory: root, dataFolder: root }), /no longer lists/u);
+    await assert.rejects(checkTrack({ config, id: "aurral-9-gone", directory: root, dataFolder: root }), /no file/u);
+  } finally {
+    await tidarr.close();
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+// Found live 2026-12-04: with several tracks saved in a burst, Tidarr's queue list shows only the last one while it goes on downloading the
+// others, and their folders appear in turn. A missing item is therefore not a lost download; the folder is the evidence.
+test("a download Tidarr's list does not show is still downloading until it has had time and left no file", async () => {
+  const root = await mkdtemp(path.join(tmpdir(), "tidal-tracks-"));
+  const tidarr = await fakeTidarr({ "POST /api/save": () => ({ status: 201 }), "GET /api/queue/list": () => ({ json: { queue: [] } }), "DELETE /api/remove": () => ({ status: 204 }) });
+  try {
+    const config = readSettings(settingsFor(tidarr.url, { downloadsFolder: path.join(root, "d") }));
+    const result = { id: "5", data: { id: "5", title: "t", artist: "a", album: "b" } };
+    const id = await saveTrack({ config, result, dataFolder: root, now: () => Date.now() });
+    const args = { config, id, directory: path.join(root, "o"), dataFolder: root };
+    assert.deepEqual(await checkTrack(args), { done: false });
+    assert.deepEqual(await checkTrack({ ...args, now: () => Date.now() + 14 * 60_000 }), { done: false });
+    await assert.rejects(checkTrack({ ...args, now: () => Date.now() + 16 * 60_000 }), /no file/u);
+  } finally {
+    await tidarr.close();
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("an unlisted download with a file is handed over only once the file has stopped growing", { skip: !hasFfmpeg }, async () => {
+  const root = await mkdtemp(path.join(tmpdir(), "tidal-tracks-"));
+  const downloads = path.join(root, "downloads");
+  const tidarr = await fakeTidarr({ "POST /api/save": () => ({ status: 201 }), "GET /api/queue/list": () => ({ json: { queue: [] } }), "DELETE /api/remove": () => ({ status: 204 }) });
+  try {
+    const config = readSettings(settingsFor(tidarr.url, { downloadsFolder: downloads }));
+    const result = { id: "77", data: { id: "77", title: "Song", artist: "Artist", album: "Album" } };
+    const id = await saveTrack({ config, result, dataFolder: root });
+    const args = { config, id, directory: path.join(root, "out"), dataFolder: root };
+    await mkdir(path.join(downloads, id, "A", "B"), { recursive: true });
+    const file = path.join(downloads, id, "A", "B", "01. Song.flac");
+    execFileSync("ffmpeg", ["-y", "-v", "error", "-f", "lavfi", "-i", "anullsrc=r=44100:cl=mono", "-t", "1", file]);
+    assert.deepEqual(await checkTrack(args), { done: false }, "the first sight of a file: it may still be written");
+    execFileSync("ffmpeg", ["-y", "-v", "error", "-f", "lavfi", "-i", "anullsrc=r=44100:cl=mono", "-t", "2", file]);
+    assert.deepEqual(await checkTrack(args), { done: false }, "it grew since the last look");
+    assert.deepEqual(await checkTrack(args), { done: true, path: "77.flac" });
+    assert.equal(await stat(path.join(downloads, id)).catch(() => null), null, "Tidarr's copy is removed");
   } finally {
     await tidarr.close();
     await rm(root, { recursive: true, force: true });
