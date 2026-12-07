@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { judge, pickCandidates, searchQueries, labelsOf, tierOf } from "../match.js";
+import { judge, pickCandidates, searchQueries, labelsOf, tierOf, explainMiss } from "../match.js";
 
 const tidal = (id, title, artists, album, duration, extra = {}) => ({ id, title, artists: [].concat(artists), album, duration, ...extra });
 const ask = (artist, title, album, seconds) => ({ artist, title, album, durationMs: seconds == null ? null : seconds * 1000 });
@@ -158,4 +158,43 @@ test("of two copies of one recording the better quality comes first", () => {
   const copy = (id, audioQuality, tags) => tidal(id, "Psycho Killer", "Talking Heads", "Talking Heads: 77", 261, { audioQuality, tags, popularity: id === 31 ? 99 : 1 });
   const order = pickCandidates(request, [copy(31, "LOSSLESS", ["LOSSLESS"]), copy(32, "LOSSLESS", ["LOSSLESS", "HIRES_LOSSLESS"])], {}).map((entry) => entry.candidate.id);
   assert.deepEqual(order, [32, 31]);
+});
+
+// Found live 2026-12-07 in a Spotify import: Spotify writes a version note as "Song - Note", Tidal as "Song (Note)" or in its own version field.
+test("a note Spotify writes after a dash is the same note Tidal writes in brackets or in its version field (Solar Power - Spotify Singles, Sunflower)", () => {
+  const glass = ask("Glass Animals", "Solar Power - Spotify Singles", "Spotify Singles", 173.889);
+  const byField = judge(glass, tidal(40, "Solar Power", "Glass Animals", "Happy Vibes 2023", 174, { version: "Spotify Singles" }));
+  assert.equal(byField.ok, true, byField.why);
+  assert.equal(byField.how, "title and notes");
+  assert.equal(judge(glass, tidal(41, "Solar Power (Spotify Singles)", "Glass Animals", "Happy Vibes 2023", 174)).ok, true);
+  const sunflower = ask("Post Malone", "Sunflower - Spider-Man: Into the Spider-Verse", "Spider-Man: Into the Spider-Verse", 157);
+  assert.equal(judge(sunflower, tidal(42, "Sunflower (Spider-Man: Into the Spider-Verse)", ["Post Malone", "Swae Lee"], "Spider-Man: Into the Spider-Verse (Deluxe Edition)", 158)).ok, true);
+});
+
+test("the dash-note rule admits nothing the labels, the length or the artist refuse (Praise You 228 s, STS9 live, a live take, the plain album track)", () => {
+  const glass = ask("Glass Animals", "Solar Power - Spotify Singles", "Spotify Singles", 174);
+  // The plain studio track is another recording than the Spotify Singles take: the note is missing on Tidal's side.
+  assert.equal(judge(glass, tidal(43, "Solar Power", "Glass Animals", "Dreamland", 174)).ok, false);
+  assert.equal(judge(glass, tidal(44, "Solar Power (Spotify Singles) - Live", "Glass Animals", "Happy Vibes 2023", 174)).ok, false, "a live take stays refused");
+  assert.match(judge(glass, tidal(45, "Solar Power", "Lorde", "Solar Power", 174, { version: "Spotify Singles" })).why, /artist/);
+  // The edit Spotify has is 228 s; Tidal's album versions are 323 s and 380 s.
+  const praise = ask("Fatboy Slim", "Praise You", "The Greatest Hits: Why Try Harder", 227.973);
+  assert.match(judge(praise, tidal(46, "Praise You", "Fatboy Slim", "You've Come A Long Way Baby", 323)).why, /length differs/);
+  // Spotify's 8:13 live take is not the 5:01 studio track of the same name.
+  const sts9 = ask("STS9", "ReEmergence (Aspen - 02.14.15)", "STS9 2.0 - VOL. I", 493.707);
+  assert.equal(judge(sts9, tidal(47, "ReEmergence", "STS9", "Artifact", 301)).ok, false);
+});
+
+test("a miss says what Tidal had and why the closest track was refused", () => {
+  const praise = ask("Fatboy Slim", "Praise You", "The Greatest Hits: Why Try Harder", 227.973);
+  const miss = explainMiss(praise, [
+    tidal(46, "Praise You", "Fatboy Slim", "You've Come A Long Way Baby", 323),
+    tidal(48, "Praise You (Purple Disco Machine Remix)", "Fatboy Slim", "Defected", 397),
+    tidal(49, "Praising You", "Rita Ora", "You & I", 165),
+  ]);
+  assert.deepEqual([miss.returned, miss.byArtist, miss.closest.title, miss.closest.seconds], [3, 2, "Praise You", 323]);
+  assert.match(miss.closest.why, /length differs by 95s/);
+  assert.deepEqual(explainMiss(praise, [tidal(49, "Praising You", "Rita Ora", "You & I", 165)]), { returned: 1, byArtist: 0, closest: null });
+  const lossy = explainMiss(ask("Union Jack", "Two Full Moons & A Trout - 14\" Mix", "x", 477.4), [tidal(50, "Two Full Moons & A Trout (14\" Mix)", "Union Jack", "There Will Be No Armageddon", 477, { audioQuality: "HIGH" })]);
+  assert.equal(lossy.closest.why, "Tidal has it only as lossy AAC");
 });

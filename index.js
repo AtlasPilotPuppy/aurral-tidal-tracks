@@ -3,7 +3,7 @@ import { mkdir, readFile, readdir, rm, stat, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
-import { pickCandidates, searchQueries } from "./match.js";
+import { explainMiss, pickCandidates, searchQueries } from "./match.js";
 
 const run = promisify(execFile);
 const AUDIO = /\.(flac|m4a|mp3|wav|ogg|opus)$/iu;
@@ -82,7 +82,13 @@ export async function findTracks(track, settings, fetchFn = fetch, upgrade = nul
     if (picked.length && picked[0].gap != null && picked[0].gap <= 2) return picked;
   }
   if (asked > 0 && failures.length === asked) throw new Error(`Tidal could not be searched: ${String(failures[0]?.message ?? failures[0]).split("\n")[0].slice(0, 160)}`);
-  return pickCandidates(track, [...seen.values()], config);
+  const picked = pickCandidates(track, [...seen.values()], config);
+  if (!picked.length) {
+    const miss = explainMiss(track, [...seen.values()], config);
+    const closest = miss.closest ? `closest "${miss.closest.title}" on "${miss.closest.album}", ${miss.closest.seconds} s: ${miss.closest.why}` : "none by this artist";
+    console.log(`Nothing offered for "${track.artist} - ${track.title}" (${track.durationMs ? Math.round(track.durationMs / 1000) : "no"} s): Tidal returned ${miss.returned} tracks, ${miss.byArtist} by this artist; ${closest}`);
+  }
+  return picked;
 }
 
 // What Aurral is offered. The title and artist are the requested ones word for word: the plugin vouches that this Tidal track is that
@@ -126,26 +132,50 @@ export async function saveTrack({ config, result, dataFolder, fetchFn = fetch, n
     fetchFn,
     body: { item: { id, artist: result.data.artist, title: result.data.tidalTitle || result.data.title, type: "track", status: "queue_download", quality: config.quality, url: `https://www.tidal.com/track/${trackId}`, loading: true, error: false, source: "lidarr" } },
   });
+  clearQueueCache();
   const file = pendingFile(dataFolder, id);
   await mkdir(path.dirname(file), { recursive: true });
   await writeFile(file, JSON.stringify({ trackId, title: result.data.title, artist: result.data.artist, album: result.data.album ?? "", trackNumber: result.data.trackNumber ?? null, discNumber: result.data.discNumber ?? null, savedAt: now() }));
   return id;
 }
 
-async function queueItem(config, id, fetchFn) {
-  const body = await (await tidarr(config, "/api/queue/list", { fetchFn })).json();
-  return (body?.queue ?? []).find((item) => String(item.id) === id) ?? null;
+// Tidarr pages its queue list and answers ONE item unless told otherwise (`limit` defaults to 1), so a plain call shows the first item only
+// and makes every other waiting download look lost. Ask for all of it. Every poll of every pending download needs the same list, so one
+// request serves a short window (a few hundred polls would otherwise each fetch the whole queue).
+const QUEUE_CACHE_MS = 3000;
+let queueCache = null;
+
+export function clearQueueCache() {
+  queueCache = null;
+}
+
+async function queueList(config, fetchFn, now) {
+  if (queueCache && queueCache.url === config.url && now() - queueCache.at < QUEUE_CACHE_MS) return queueCache.items;
+  const read = async (limit) => (await tidarr(config, `/api/queue/list?limit=${limit}`, { fetchFn })).json();
+  let body = await read(1000);
+  if (Number(body?.total) > (body?.queue ?? []).length) body = await read(Number(body.total));
+  const items = body?.queue ?? [];
+  queueCache = { url: config.url, at: now(), items };
+  return items;
+}
+
+async function queueItem(config, id, fetchFn, now = Date.now) {
+  return (await queueList(config, fetchFn, now)).find((item) => String(item.id) === id) ?? null;
 }
 
 async function removeFromTidarr(config, id, fetchFn) {
   await tidarr(config, "/api/remove", { method: "DELETE", body: { id }, fetchFn }).catch(() => {});
+  clearQueueCache();
   await rm(path.join(config.downloadsFolder, id), { recursive: true, force: true }).catch(() => {});
 }
 
-// Tidarr's queue list cannot be trusted to show a download that is waiting its turn: with several tracks saved close together it lists only the
-// last and still downloads the others, their folders appearing in turn (seen live 2026-12-04, 13 saves, 11 of them "lost" and then killed by
-// the discard that followed). A missing item is therefore not a failure. The folder is the evidence, and only a long wait with no file is.
+// Tidarr downloads one item at a time, in the order saved, about 8 tracks a minute, so an import of hundreds of tracks is a queue an hour or more
+// deep and a track WAITING in it is normal. The list shows what Tidarr holds (`queue_download` waiting, `download` active, `finished`, `error`),
+// and a listed item that is not finished is never given up on, only when it is still not finished after CEILING_MS (Tidarr stuck).
+// An item Tidarr no longer lists and that left no file was lost: given up after GIVE_UP_MS. (Until 0.2.3 this read only the first page of the
+// list, believed Tidarr "hides" waiting items, and gave up on every track that had waited 15 minutes: 270 tracks of one import fell to Soulseek.)
 const GIVE_UP_MS = 15 * 60_000;
+const CEILING_MS = 6 * 60 * 60_000;
 
 async function readPending(dataFolder, id) {
   return JSON.parse(await readFile(pendingFile(dataFolder, id), "utf8").catch(() => "{}"));
@@ -156,9 +186,14 @@ const savedAtOf = (meta, id) => Number(meta.savedAt) || parseInt(String(id).spli
 
 export async function checkTrack({ config, id, directory, dataFolder, fetchFn = fetch, now = Date.now }) {
   if (!safeId(id)) throw new Error("This is not a download of this plugin");
-  const item = await queueItem(config, id, fetchFn);
+  const item = await queueItem(config, id, fetchFn, now);
   if (item?.status === "error") throw new Error(`Tidarr could not download the track${item.errorMessage ? `: ${String(item.errorMessage).slice(0, 120)}` : ""}`);
-  if (item && item.status !== "finished") return { done: false };
+  if (item && item.status !== "finished") {
+    // Waiting its turn or downloading. The id carries the time it was saved, so this needs no file read.
+    const savedAt = savedAtOf({}, id);
+    if (savedAt > 0 && now() - savedAt > CEILING_MS) throw new Error("Tidarr did not finish this download within 6 hours");
+    return { done: false };
+  }
   const meta = await readPending(dataFolder, id);
   const files = await audioFiles(path.join(config.downloadsFolder, id));
   if (!files.length) {

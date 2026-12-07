@@ -5,7 +5,7 @@ import { execFileSync } from "node:child_process";
 import { mkdtemp, mkdir, readdir, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import plugin, { readSettings, findTracks, toResult, saveTrack, checkTrack, dropTrack } from "../index.js";
+import plugin, { readSettings, findTracks, toResult, saveTrack, checkTrack, dropTrack, clearQueueCache } from "../index.js";
 import manifest from "../manifest.json" with { type: "json" };
 
 const KEY = "test-key";
@@ -22,6 +22,12 @@ async function fakeTidarr(handlers = {}) {
       calls.push({ method: req.method, path: url.pathname, query: url.search, key: req.headers["x-api-key"], body });
       if (req.headers["x-api-key"] !== KEY) { res.writeHead(403); return res.end("{}"); }
       const answer = handlers[`${req.method} ${url.pathname}`]?.({ url, body });
+      // Tidarr pages its queue list and answers ONE item unless `limit` says otherwise (seen live 2026-12-07: 461 queued, 1 listed).
+      if (req.method === "GET" && url.pathname === "/api/queue/list" && Array.isArray(answer?.json?.queue)) {
+        const all = answer.json.queue;
+        const limit = Number(url.searchParams.get("limit") ?? 1);
+        answer.json = { total: all.length, limit, offset: 0, queue: all.slice(0, limit) };
+      }
       res.writeHead(answer?.status ?? 200, { "Content-Type": "application/json" });
       res.end(JSON.stringify(answer?.json ?? {}));
     });
@@ -89,7 +95,7 @@ test("a download is queued as a Tidarr item, and once finished the file is retag
   try {
     const config = readSettings(settingsFor(tidarr.url, { downloadsFolder: downloads }));
     const result = toResult({ artist: "R.E.M.", title: "Driver 8", album: "Fables" }, { candidate: { id: "3047468", title: "Driver 8", album: "Driver 8", duration: 203.8 } });
-    const id = await saveTrack({ config, result, dataFolder, now: () => 1 });
+    const id = await saveTrack({ config, result, dataFolder, now: () => Date.now() });
     assert.match(id, /^aurral-3047468-/u);
     const saved = tidarr.calls.find((call) => call.path === "/api/save").body.item;
     assert.deepEqual([saved.type, saved.source, saved.status, saved.url, saved.quality], ["track", "lidarr", "queue_download", "https://www.tidal.com/track/3047468", "max"]);
@@ -97,6 +103,7 @@ test("a download is queued as a Tidarr item, and once finished the file is retag
     assert.deepEqual(await checkTrack({ config, id, directory, dataFolder }), { done: false });
 
     queue[0].status = "finished";
+    clearQueueCache();
     await mkdir(path.join(downloads, id, "R.E.M", "Driver 8"), { recursive: true });
     execFileSync("ffmpeg", ["-y", "-v", "error", "-f", "lavfi", "-i", "anullsrc=r=44100:cl=mono", "-t", "1", "-metadata", "title=Driver 8 (Remastered 2006)", path.join(downloads, id, "R.E.M", "Driver 8", "01. Driver 8.flac")]);
     const done = await checkTrack({ config, id, directory, dataFolder });
@@ -161,8 +168,66 @@ test("a failed Tidarr item fails the download, and a discard removes what Tidarr
   }
 });
 
-// Found live 2026-12-04: with several tracks saved in a burst, Tidarr's queue list shows only the last one while it goes on downloading the
-// others, and their folders appear in turn. A missing item is therefore not a lost download; the folder is the evidence.
+// Found live 2026-12-07: 460 tracks were saved at ~40 a minute into a Tidarr that downloads ~8 a minute. The plugin read only the first page of
+// Tidarr's queue list (limit defaults to 1), took every other waiting track for a lost one and gave up on it after 15 minutes: 270 tracks fell
+// to Soulseek although Tidal had them.
+test("a track waiting deep in Tidarr's queue is read from the whole list and is not given up on", async () => {
+  const root = await mkdtemp(path.join(tmpdir(), "tidal-tracks-"));
+  const start = Date.now();
+  const waiting = (id) => ({ id, status: "queue_download" });
+  const queue = [{ id: "999", status: "download" }, waiting("aurral-1-aaaa"), waiting("aurral-2-bbbb"), waiting(`aurral-3-${start.toString(36)}`)];
+  const tidarr = await fakeTidarr({ "GET /api/queue/list": () => ({ json: { queue } }) });
+  try {
+    clearQueueCache();
+    const config = readSettings(settingsFor(tidarr.url, { downloadsFolder: path.join(root, "d") }));
+    const id = `aurral-3-${start.toString(36)}`;
+    const args = { config, id, directory: path.join(root, "o"), dataFolder: root };
+    assert.deepEqual(await checkTrack({ ...args, now: () => start + 20 * 60_000 }), { done: false }, "20 minutes in the queue is normal");
+    assert.deepEqual(await checkTrack({ ...args, now: () => start + 5 * 3_600_000 }), { done: false });
+    assert.ok(tidarr.calls.every((call) => new URLSearchParams(call.query).get("limit") === "1000"), "the whole list is asked for, not Tidarr's default page of one");
+    clearQueueCache();
+    await assert.rejects(checkTrack({ ...args, now: () => start + 7 * 3_600_000 }), /within 6 hours/u, "only a Tidarr that never finishes is given up on");
+  } finally {
+    await tidarr.close();
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("one request for Tidarr's queue serves every poll in a short window", async () => {
+  const root = await mkdtemp(path.join(tmpdir(), "tidal-tracks-"));
+  const start = Date.now();
+  const ids = [1, 2, 3, 4, 5].map((n) => `aurral-${n}-${start.toString(36)}`);
+  const tidarr = await fakeTidarr({ "GET /api/queue/list": () => ({ json: { queue: ids.map((id) => ({ id, status: "queue_download" })) } }) });
+  try {
+    clearQueueCache();
+    const config = readSettings(settingsFor(tidarr.url, { downloadsFolder: path.join(root, "d") }));
+    for (const id of ids) assert.deepEqual(await checkTrack({ config, id, directory: root, dataFolder: root, now: () => start }), { done: false });
+    assert.equal(tidarr.calls.filter((call) => call.path === "/api/queue/list").length, 1);
+    await checkTrack({ config, id: ids[0], directory: root, dataFolder: root, now: () => start + 4000 });
+    assert.equal(tidarr.calls.filter((call) => call.path === "/api/queue/list").length, 2, "a fresh list after the window");
+  } finally {
+    await tidarr.close();
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("a track that is not in Tidarr's list at all is still given up on after 15 minutes without a file", async () => {
+  const root = await mkdtemp(path.join(tmpdir(), "tidal-tracks-"));
+  const start = Date.now();
+  const tidarr = await fakeTidarr({ "GET /api/queue/list": () => ({ json: { queue: [{ id: "someone-else", status: "queue_download" }] } }) });
+  try {
+    clearQueueCache();
+    const config = readSettings(settingsFor(tidarr.url, { downloadsFolder: path.join(root, "d") }));
+    const args = { config, id: `aurral-7-${start.toString(36)}`, directory: path.join(root, "o"), dataFolder: root };
+    assert.deepEqual(await checkTrack({ ...args, now: () => start + 14 * 60_000 }), { done: false });
+    await assert.rejects(checkTrack({ ...args, now: () => start + 16 * 60_000 }), /no file/u);
+  } finally {
+    await tidarr.close();
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+// Kept from 2026-12-04: Tidarr may also finish an item and drop it from the list while its folder is still being written.
 test("a download Tidarr's list does not show is still downloading until it has had time and left no file", async () => {
   const root = await mkdtemp(path.join(tmpdir(), "tidal-tracks-"));
   const tidarr = await fakeTidarr({ "POST /api/save": () => ({ status: 201 }), "GET /api/queue/list": () => ({ json: { queue: [] } }), "DELETE /api/remove": () => ({ status: 204 }) });
@@ -227,4 +292,23 @@ test("the plugin supplies upgrades and passes the user's current tier to the mat
   } finally {
     await tidarr.close();
   }
+});
+
+test("when nothing is offered the plugin logs what Tidal had and why the closest track was refused", async () => {
+  const tidarr = await fakeTidarr({
+    "GET /proxy/tidal/v1/search": () => ({ json: { tracks: { items: [item(1, "Praise You", "Fatboy Slim", "You've Come A Long Way Baby", 323)] } } }),
+  });
+  const lines = [];
+  const log = console.log;
+  console.log = (...args) => lines.push(args.join(" "));
+  try {
+    const picked = await findTracks({ artist: "Fatboy Slim", title: "Praise You", album: "The Greatest Hits: Why Try Harder", durationMs: 227973 }, settingsFor(tidarr.url));
+    assert.deepEqual(picked, []);
+  } finally {
+    console.log = log;
+    await tidarr.close();
+  }
+  assert.equal(lines.length, 1);
+  assert.match(lines[0], /Nothing offered for "Fatboy Slim - Praise You" \(228 s\): Tidal returned 1 tracks, 1 by this artist; closest "Praise You" on "You've Come A Long Way Baby", 323 s: length differs by 95s/);
+  assert.ok(!lines[0].includes(KEY));
 });

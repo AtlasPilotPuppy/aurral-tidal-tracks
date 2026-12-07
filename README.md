@@ -41,9 +41,17 @@ sent to verification all of them, and rejected none. Its post-download check (`v
   (`ffmpeg -c copy`, no re-encode); the real Tidal id stays in the file's comment. Tidarr's own copy is removed afterwards.
 - The plugin vouches for the match and offers Aurral the requested title word for word; Aurral still compares the length and checks the
   file, and refuses a track whose length differs by more than 10 s.
-- Tidarr's queue list does not reliably show a download that is waiting its turn: with several tracks saved close together it lists
-  only the last one and still downloads the rest. The plugin therefore treats a missing item as "still waiting", takes the folder as the
-  evidence, hands a file over only once its size has stopped changing, and gives up after 15 minutes with no file.
+- Tidarr downloads one item at a time, in the order saved (about 8 tracks a minute), so a big import is a queue an hour or more deep and a
+  track waiting in it is normal. The plugin reads Tidarr's whole queue list (Tidarr pages it and shows ONE item unless asked for more, so
+  it asks for up to 1000, sharing one request between all polls for 3 seconds), waits for as long as Tidarr lists the track as waiting or
+  downloading, fails it at once if Tidarr reports an error, and gives up on a listed track only after 6 hours. A track Tidarr no longer
+  lists and that left no file is given up on after 15 minutes. A file Tidarr no longer lists is handed over only once its size has
+  stopped changing. (Versions up to 0.2.2 read only the first item and gave up on every track that had waited 15 minutes.)
+- When no Tidal track is offered the plugin logs one line saying how many tracks Tidal returned, how many are by the artist, and why the
+  closest one was refused (another length, a live version, only lossy AAC), so a miss can be checked against Tidal.
+- A note Spotify writes after a dash (`Solar Power - Spotify Singles`) and the same note Tidal writes in brackets or in its version
+  field (`Solar Power (Spotify Singles)`) are the same title. Live, demo, remix and other version labels, the artist and the length are
+  still checked first.
 - Tidal's file carries its own album's track and disc numbers. They are replaced by the requested ones (or removed when the request has
   none), because under the requested album's name they would read as another track of it and Aurral would refuse the file.
 - A Tidal search that cannot run (Tidarr down, key refused) is reported on the plugin's page, not as "nothing found".

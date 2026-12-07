@@ -71,6 +71,11 @@ function songWords(title) {
   return words(withoutNotes(title)).filter((word) => !RAGA.has(word) && !STOP.has(word));
 }
 
+// Every word of a title, notes and Tidal's separate version field included.
+function allWords(title, version) {
+  return words(`${title ?? ""} ${version ?? ""}`).filter((word) => !RAGA.has(word) && !STOP.has(word));
+}
+
 // Notes that change WHAT the recording is. "Remastered 2006", "Deluxe", "Explicit", "Original Album Version" do not.
 const CONTRADICTING = new Map([
   ["live", "live"],
@@ -184,7 +189,19 @@ export function judge(track, candidate, config = {}) {
   for (const label of requested) if (!own.has(label) && !albumLabels.has(label)) return { ok: false, why: `it is not the ${label} version` };
 
   const found = songWords(candidate.title);
-  const { share, extra } = coverage(requestWords, found);
+  let { share, extra } = coverage(requestWords, found);
+  let how = "title";
+  // Spotify writes a note as "Song - Note", Tidal as "Song (Note)" or in its own version field, so the song's own words differ although every
+  // word agrees ("Solar Power - Spotify Singles" / "Solar Power (Spotify Singles)", found live 2026-12-07). Looked at only when the songs'
+  // own words disagree, and after the version labels above, so a live, demo or remix take is still refused.
+  if (share < 1) {
+    const all = coverage(allWords(track.title), allWords(candidate.title, candidate.version));
+    if (all.share >= 1 && all.extra <= 2) {
+      share = 1;
+      extra = all.extra;
+      how = "title and notes";
+    }
+  }
   const wanted = Number(track.durationMs) > 0 ? track.durationMs / 1000 : null;
   const length = Number(candidate.duration) || 0;
   if (!length) return { ok: false, why: "the track has no length" };
@@ -201,7 +218,7 @@ export function judge(track, candidate, config = {}) {
   const gap = Math.abs(length - wanted);
   if (gap > maxGap) return { ok: false, why: `length differs by ${Math.round(gap)}s` };
   if (ambiguousNote && gap > 3) return { ok: false, why: "an edit or other version of another length" };
-  if (share >= 1) return { ok: true, score: 100 - gap * 4 - extra * 3 + (onRequestedAlbum ? 10 : 0), how: "title", gap };
+  if (share >= 1) return { ok: true, score: 100 - gap * 4 - extra * 3 - (how === "title" ? 0 : 2) + (onRequestedAlbum ? 10 : 0), how, gap };
   if (share >= 0.6 && gap <= LIMITS.closeSeconds) return { ok: true, score: 80 - gap * 4 - extra * 3 + (onRequestedAlbum ? 10 : 0), how: "close title and length", gap };
   // Tidal names many ragas by their bandish ("Khayal - Dayi Piya Bin Kaise Taroge"): a long piece of the same length is the same recording.
   const lengthLed = { minSeconds: LIMITS.longTrackSeconds, gapSeconds: LIMITS.lengthLedGapSeconds, ...config.lengthLed };
@@ -264,4 +281,25 @@ export function searchQueries(track) {
     .filter((word) => !HONORIFICS.has(fold(word).replace(/\./gu, "")))
     .join(" ");
   return [...new Set([`${artist} ${song}`.trim(), song].filter(Boolean))];
+}
+
+// Why nothing was offered: how many tracks Tidal returned, how many are by this artist, and the closest of those with the judge's reason, so a
+// miss explains itself in the log instead of reading "no suitable results" (the rejection counts Aurral prints are of what the plugin OFFERED).
+export function explainMiss(track, candidates, config = {}) {
+  const list = (candidates ?? []).filter(Boolean);
+  const mine = list.filter((candidate) => namesArtist(track.artist, candidate.artists));
+  if (!mine.length) return { returned: list.length, byArtist: 0, closest: null };
+  const want = songWords(track.title);
+  const wantedSeconds = Number(track.durationMs) > 0 ? track.durationMs / 1000 : null;
+  const scored = mine.map((candidate) => ({
+    candidate,
+    verdict: judge(track, candidate, config),
+    share: coverage(want, songWords(candidate.title)).share,
+    gap: wantedSeconds == null ? 0 : Math.abs((Number(candidate.duration) || 0) - wantedSeconds),
+  }));
+  scored.sort((a, b) => b.share - a.share || a.gap - b.gap);
+  const { candidate, verdict } = scored[0];
+  const tier = tierOf(candidate);
+  const why = !verdict.ok ? verdict.why : tier === "too-low" ? "Tidal has it only as lossy AAC" : "acceptable, but not wanted as an upgrade";
+  return { returned: list.length, byArtist: mine.length, closest: { title: `${candidate.title}${candidate.version ? ` (${candidate.version})` : ""}`, album: candidate.album, seconds: Math.round(Number(candidate.duration) || 0), why } };
 }
