@@ -57,7 +57,9 @@ const RAGA = new Set(["raga", "raag", "rag", "ragas", "raaga", "ragam", "ragini"
 const notes = (title) => [...String(title ?? "").matchAll(/[([]([^)\]]*)[)\]]/gu)].map((match) => match[1]);
 
 // A " - note" after the title ("Song - Remastered 2006") is a note; "Raga - Marwa - Guru Bin Gyan" is a name with dashes in it.
-const NOTE_SEGMENT = /remaster|version|mix\b|edit\b|live\b|mono\b|stereo\b|deluxe|bonus|demo\b|take\b|session|acoustic|instrumental|remix|explicit|single\b|album\b|\b(19|20)\d\d\b/iu;
+// Spotify also names the film a song comes from after a dash ("Hearts On Fire - From the film "Rocky IV""): left in the query, Tidal (which needs
+// every word to match) returns only karaoke covers of it.
+const NOTE_SEGMENT = /remaster|version|mix\b|edit\b|live\b|mono\b|stereo\b|deluxe|bonus|demo\b|take\b|session|acoustic|instrumental|remix|explicit|single\b|album\b|\b(19|20)\d\d\b|^from\b|soundtrack|motion picture|\bfilm\b|\bmovie\b/iu;
 
 function withoutNotes(title) {
   const bare = String(title ?? "").replace(/\s*[([][^)\]]*[)\]]/gu, " ");

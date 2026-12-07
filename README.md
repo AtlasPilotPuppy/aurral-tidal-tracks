@@ -50,8 +50,9 @@ sent to verification all of them, and rejected none. Its post-download check (`v
 - When no Tidal track is offered the plugin logs one line saying how many tracks Tidal returned, how many are by the artist, and why the
   closest one was refused (another length, a live version, only lossy AAC), so a miss can be checked against Tidal.
 - A note Spotify writes after a dash (`Solar Power - Spotify Singles`) and the same note Tidal writes in brackets or in its version
-  field (`Solar Power (Spotify Singles)`) are the same title. Live, demo, remix and other version labels, the artist and the length are
-  still checked first.
+  field (`Solar Power (Spotify Singles)`) are the same title, and a film named after a dash (`Hearts On Fire - From the film "Rocky IV"`)
+  is a note that is left out of the Tidal search and the title comparison. Live, demo, remix and other version labels, the artist and
+  the length are still checked first.
 - Tidal's file carries its own album's track and disc numbers. They are replaced by the requested ones (or removed when the request has
   none), because under the requested album's name they would read as another track of it and Aurral would refuse the file.
 - A Tidal search that cannot run (Tidarr down, key refused) is reported on the plugin's page, not as "nothing found".

@@ -198,3 +198,18 @@ test("a miss says what Tidal had and why the closest track was refused", () => {
   const lossy = explainMiss(ask("Union Jack", "Two Full Moons & A Trout - 14\" Mix", "x", 477.4), [tidal(50, "Two Full Moons & A Trout (14\" Mix)", "Union Jack", "There Will Be No Armageddon", 477, { audioQuality: "HIGH" })]);
   assert.equal(lossy.closest.why, "Tidal has it only as lossy AAC");
 });
+
+// Found live 2026-12-07 from the plugin's own miss log: Spotify names the film after a dash; left in the query Tidal returned only karaoke covers.
+test("a film named after a dash is a note: it is left out of the search and out of the title (Hearts On Fire - From the film \"Rocky IV\")", () => {
+  const hearts = { artist: "John Cafferty", title: "Hearts On Fire - From the film \"Rocky IV\"", album: "Rocky IV", durationMs: 246000 };
+  assert.deepEqual(searchQueries(hearts), ["John Cafferty Hearts On Fire", "Hearts On Fire"]);
+  assert.deepEqual(searchQueries({ artist: "Paul Engemann", title: "Scarface (Push It To The Limit) - From \"Scarface\" Soundtrack" }), ["Paul Engemann Scarface", "Scarface"]);
+  assert.equal(judge(hearts, tidal(60, "Hearts On Fire", "John Cafferty", "Rocky IV", 253)).ok, true);
+  const living = ask("James Brown", "Living in America - From \"Rocky IV\" Soundtrack", "Rocky IV", 282);
+  assert.equal(judge(living, tidal(61, "Living in America", "James Brown", "Rocky IV", 283)).ok, true);
+  // Still not another recording: a karaoke cover, a different artist, a length that does not fit.
+  assert.equal(judge(hearts, tidal(62, "Hearts On Fire (From \"Rocky IV\") [Karaoke Version]", "Backing Business", "Pristine Karaoke", 255)).ok, false);
+  assert.equal(judge(ask("Paul Engemann", "Scarface (Push It To The Limit) - From \"Scarface\" Soundtrack", "x", 191), tidal(63, "Scarface (Push It To The Limit)", "Paul Engemann", "Scarface Soundtrack", 178)).ok, false);
+  // A dash inside a title is not a note: every word of it stays in the search.
+  assert.deepEqual(searchQueries({ artist: "Bhimsen Joshi", title: "Raga - Marwa - Guru Bin Gyan" }), ["Bhimsen Joshi Raga Marwa Guru Bin Gyan", "Raga Marwa Guru Bin Gyan"]);
+});
