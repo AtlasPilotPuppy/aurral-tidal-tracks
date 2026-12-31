@@ -3,7 +3,7 @@ import { mkdir, readFile, readdir, rm, stat, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
-import { explainMiss, pickCandidates, searchQueries } from "./match.js";
+import { explainMiss, pickCandidates, searchQueries, shortQuery } from "./match.js";
 
 const run = promisify(execFile);
 const AUDIO = /\.(flac|m4a|mp3|wav|ogg|opus)$/iu;
@@ -69,18 +69,23 @@ export async function findTracks(track, settings, fetchFn = fetch, upgrade = nul
   const seen = new Map();
   const failures = [];
   let asked = 0;
-  for (const query of searchQueries(track)) {
+  const ask = async (query) => {
     asked += 1;
     try {
       for (const candidate of await searchTidal(config, query, fetchFn)) seen.set(candidate.id, candidate);
+      return pickCandidates(track, [...seen.values()], config);
     } catch (error) {
       failures.push(error);
-      continue;
+      return [];
     }
-    const picked = pickCandidates(track, [...seen.values()], config);
+  };
+  for (const query of searchQueries(track)) {
+    const picked = await ask(query);
     // A track whose length agrees to the second needs no second search.
     if (picked.length && picked[0].gap != null && picked[0].gap <= 2) return picked;
   }
+  const short = shortQuery(track);
+  if (short && !pickCandidates(track, [...seen.values()], config).length) await ask(short);
   if (asked > 0 && failures.length === asked) throw new Error(`Tidal could not be searched: ${String(failures[0]?.message ?? failures[0]).split("\n")[0].slice(0, 160)}`);
   const picked = pickCandidates(track, [...seen.values()], config);
   if (!picked.length) {

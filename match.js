@@ -285,6 +285,16 @@ export function searchQueries(track) {
   return [...new Set([`${artist} ${song}`.trim(), song].filter(Boolean))];
 }
 
+// The last resort for a long title nothing was found under: the artist with its first words. Catalogues join two songs as
+// "A and B" and spell the second differently, and Tidal answers nothing unless every word matches. The judge still decides.
+export function shortQuery(track) {
+  const [full] = searchQueries(track);
+  const song = withoutNotes(track.title).replace(/\s+/gu, " ").trim();
+  const start = song.split(/\s+(?:and|&)\s+/iu)[0].split(" ").slice(0, 3).join(" ");
+  if (!full || start === song) return null;
+  return `${full.slice(0, full.length - song.length)}${start}`.trim();
+}
+
 // Why nothing was offered: how many tracks Tidal returned, how many are by this artist, and the closest of those with the judge's reason, so a
 // miss explains itself in the log instead of reading "no suitable results" (the rejection counts Aurral prints are of what the plugin OFFERED).
 export function explainMiss(track, candidates, config = {}) {

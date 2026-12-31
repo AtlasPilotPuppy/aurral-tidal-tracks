@@ -312,3 +312,16 @@ test("when nothing is offered the plugin logs what Tidal had and why the closest
   assert.match(lines[0], /Nothing offered for "Fatboy Slim - Praise You" \(228 s\): Tidal returned 1 tracks, 1 by this artist; closest "Praise You" on "You've Come A Long Way Baby", 323 s: length differs by 95s/);
   assert.ok(!lines[0].includes(KEY));
 });
+
+test("a long joined title Tidal spells differently is found by its first words, asked only when the full title finds nothing", async () => {
+  const tidarr = await fakeTidarr({
+    "GET /proxy/tidal/v1/search": ({ url }) => ({ json: { tracks: { items: url.searchParams.get("query") === "Jasraj Rajan Ke Sirtaj" ? [item(5, "Rajan Ke Sirtaj Kahe Itno Itarake", "Pandit Jasraj", "Icons of Indian Music", 1691)] : [] } } }),
+  });
+  try {
+    const picked = await findTracks({ artist: "Pandit Jasraj", title: "Rajan Ke Sirtaj and Kahe Itna Itrave", durationMs: 1692000 }, settingsFor(tidarr.url));
+    assert.deepEqual(picked.map((entry) => entry.candidate.id), ["5"]);
+    assert.deepEqual(tidarr.calls.map((call) => new URLSearchParams(call.query).get("query")), ["Jasraj Rajan Ke Sirtaj and Kahe Itna Itrave", "Rajan Ke Sirtaj and Kahe Itna Itrave", "Jasraj Rajan Ke Sirtaj"]);
+  } finally {
+    await tidarr.close();
+  }
+});
