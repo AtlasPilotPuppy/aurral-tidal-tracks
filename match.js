@@ -256,6 +256,10 @@ function worthOffering(candidate, upgrade) {
   return TIERS.includes(have) ? rank(tier) < rank(have) : rank(tier) <= rank("flac-standard");
 }
 
+// A stereo copy Tidal serves only as lossy AAC: below every tier, so it is offered only as a last resort, to a track with no file.
+export const isLossy = (candidate) =>
+  tierOf(candidate) === "too-low" && !(candidate?.tags ?? []).some((tag) => String(tag).toUpperCase() === "DOLBY_ATMOS");
+
 // Every acceptable Tidal track for the request, best first. An unknown length is accepted only when one recording fits.
 export function pickCandidates(track, candidates, config = {}) {
   const maxResults = Math.max(1, Math.min(10, Math.round(Number(config.maxResults) || 3)));
@@ -265,8 +269,10 @@ export function pickCandidates(track, candidates, config = {}) {
     if (!candidate || seen.has(candidate.id)) continue;
     seen.add(candidate.id);
     const verdict = judge(track, candidate, config);
-    if (verdict.ok && worthOffering(candidate, config.upgrade)) accepted.push({ candidate, ...verdict });
+    const lastResort = config.lossyLastResort === true && !config.upgrade && isLossy(candidate);
+    if (verdict.ok && (lastResort || worthOffering(candidate, config.upgrade))) accepted.push({ candidate, ...verdict, lastResort });
   }
+  if (accepted.some((entry) => !entry.lastResort)) accepted.splice(0, accepted.length, ...accepted.filter((entry) => !entry.lastResort));
   accepted.sort((a, b) => b.score - a.score || rank(tierOf(a.candidate)) - rank(tierOf(b.candidate)) || (b.candidate.popularity ?? 0) - (a.candidate.popularity ?? 0));
   if (accepted.length && accepted[0].unknownLength) {
     const first = accepted[0].candidate.duration;

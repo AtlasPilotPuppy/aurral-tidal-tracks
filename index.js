@@ -23,6 +23,7 @@ export function readSettings(settings = {}) {
     maxResults: Math.round(number(settings.maxResults, 3, 1, 10)),
     // Aurral gives a boolean setting the value false until it is turned on, so the safe behaviour is what false means.
     allowUnknownLength: settings.allowUnknownLength === true,
+    lossyLastResort: settings.lossyLastResort === true,
   };
 }
 
@@ -82,10 +83,10 @@ export async function findTracks(track, settings, fetchFn = fetch, upgrade = nul
   for (const query of searchQueries(track)) {
     const picked = await ask(query);
     // A track whose length agrees to the second needs no second search.
-    if (picked.length && picked[0].gap != null && picked[0].gap <= 2) return picked;
+    if (picked.length && !picked[0].lastResort && picked[0].gap != null && picked[0].gap <= 2) return picked;
   }
   const short = shortQuery(track);
-  if (short && !pickCandidates(track, [...seen.values()], config).length) await ask(short);
+  if (short && pickCandidates(track, [...seen.values()], config).every((entry) => entry.lastResort)) await ask(short);
   if (asked > 0 && failures.length === asked) throw new Error(`Tidal could not be searched: ${String(failures[0]?.message ?? failures[0]).split("\n")[0].slice(0, 160)}`);
   const picked = pickCandidates(track, [...seen.values()], config);
   if (!picked.length) {
@@ -107,7 +108,8 @@ export function toResult(track, entry) {
     artist: track.artist,
     album,
     durationMs: Math.round(candidate.duration * 1000),
-    format: "flac",
+    format: entry.lastResort ? "m4a" : "flac",
+    ...(entry.lastResort ? { lastResort: true } : {}),
     data: { id: candidate.id, title: track.title, artist: track.artist, album, trackNumber: track.trackNumber ?? null, discNumber: track.discNumber ?? null, tidalTitle: candidate.title, tidalAlbum: candidate.album },
   };
 }

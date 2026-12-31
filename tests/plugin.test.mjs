@@ -325,3 +325,23 @@ test("a long joined title Tidal spells differently is found by its first words, 
     await tidarr.close();
   }
 });
+
+test("a lossy-only copy is offered as a last resort when that is switched on, and never beside a lossless one or as an upgrade", async () => {
+  const lossy = item(1, "Driver 8", "R.E.M.", "Old Tape", 204, { audioQuality: "HIGH" });
+  const atmos = item(2, "Driver 8", "R.E.M.", "Surround", 204, { audioQuality: "LOW", mediaMetadata: { tags: ["DOLBY_ATMOS"] } });
+  const lossless = item(3, "Driver 8", "R.E.M.", "Fables", 208, { audioQuality: "LOSSLESS" });
+  let items = [lossy, atmos];
+  const tidarr = await fakeTidarr({ "GET /proxy/tidal/v1/search": () => ({ json: { tracks: { items } } }) });
+  try {
+    const track = { artist: "R.E.M.", title: "Driver 8", album: "Fables of the Reconstruction", durationMs: 204000 };
+    const offer = async (extra, upgrade = null) =>
+      (await findTracks(track, settingsFor(tidarr.url, extra), fetch, upgrade)).map((entry) => toResult(track, entry)).map((result) => [result.id, result.format, result.lastResort === true]);
+    assert.deepEqual(await offer({ lossyLastResort: false }), []);
+    assert.deepEqual(await offer({ lossyLastResort: true }), [["1", "m4a", true]]);
+    assert.deepEqual(await offer({ lossyLastResort: true }, { currentTier: null }), []);
+    items = [lossy, lossless];
+    assert.deepEqual(await offer({ lossyLastResort: true }), [["3", "flac", false]]);
+  } finally {
+    await tidarr.close();
+  }
+});

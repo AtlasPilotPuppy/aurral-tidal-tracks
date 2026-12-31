@@ -1,7 +1,7 @@
 {
   "id": "tidal-tracks",
   "name": "Tidal (single tracks)",
-  "version": "0.2.4",
+  "version": "0.3.0",
   "api": 1,
   "description": "Gets a single track from Tidal through your Tidarr when Aurral's album search missed it. It matches the recording, not the title: notes like \"Remastered 2006\" are ignored, a live, demo or Atmos take is refused, and a length that disagrees is refused.",
   "uses": [
@@ -51,6 +51,12 @@
       "label": "Offer a track whose length is not known",
       "type": "boolean",
       "help": "Off by default: with no length there is nothing to tell two recordings of one name apart. When on, a track is offered only if its title matches exactly, carries no note, and one recording on Tidal fits. Aurral then sends it to review."
+    },
+    {
+      "key": "lossyLastResort",
+      "label": "Take Tidal's lossy copy when nothing else has the track",
+      "type": "boolean",
+      "help": "Off by default. Some old recordings are on Tidal only as 96 kbps AAC. When on, Aurral keeps that copy aside, tries every other source, and downloads it only if none has the track. Needs an Aurral that supports last-resort copies."
     },
     {
       "key": "maxResults",
