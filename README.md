@@ -39,6 +39,8 @@ sent to verification all of them, and rejected none. Its post-download check (`v
 - Needs a Tidarr signed in to a Tidal account; downloads use that account.
 - A download is queued in Tidarr, polled by Aurral every 15 s, then copied and tagged with the requested title, artist and album
   (`ffmpeg -c copy`, no re-encode); the real Tidal id stays in the file's comment. Tidarr's own copy is removed afterwards.
+- When Aurral knows the recording by other titles, such as the English title of a track listed in another script, the plugin searches
+  and matches on those too (needs an Aurral that sends them).
 - The plugin vouches for the match and offers Aurral the requested title word for word; Aurral still compares the length and checks the
   file, and refuses a track whose length differs by more than 10 s.
 - Tidarr downloads one item at a time, in the order saved (about 8 tracks a minute), so a big import is a queue an hour or more deep and a

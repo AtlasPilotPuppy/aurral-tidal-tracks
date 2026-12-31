@@ -173,9 +173,20 @@ const sameAlbum = (requested, found) => {
 // The judge's own limits (aurral-native): a length gap over 10 s contradicts the track, and 2 s or less selects it.
 export const LIMITS = Object.freeze({ maxGapSeconds: 10, closeSeconds: 3, longTrackSeconds: 240, lengthLedGapSeconds: 1 });
 
+// The request under each title Aurral knows the recording by, its own first. Aurral sends the others when its own title is one
+// a catalogue may not list, as a title in another script is.
+const titled = (track) => [track, ...(track.titleAliases ?? []).slice(0, 2).map((title) => ({ ...track, title }))];
+
 // One Tidal track against one request. `candidate`: { id, title, version, artists: [name], album, duration (seconds) }.
 // Returns { ok, why } or { ok: true, score, how, gap }.
 export function judge(track, candidate, config = {}) {
+  const verdicts = titled(track).map((request) => judgeTitle(request, candidate, config));
+  const accepted = verdicts.filter((verdict) => verdict.ok).sort((a, b) => b.score - a.score);
+  // With no match, the last title's reason explains the most: the others are in a script Tidal does not use.
+  return accepted[0] ?? verdicts.at(-1);
+}
+
+function judgeTitle(track, candidate, config) {
   const maxGap = Math.min(LIMITS.maxGapSeconds, Math.max(1, Number(config.maxGapSeconds) || LIMITS.maxGapSeconds));
   const requestWords = songWords(track.title);
   if (!requestWords.length) return { ok: false, why: "the track has no title" };
@@ -283,6 +294,10 @@ export function pickCandidates(track, candidates, config = {}) {
 
 // What to ask Tidal for: the song without its notes, with the artist. Tidal needs every word to match, so a rare spelling is no help in the query.
 export function searchQueries(track) {
+  return [...new Set(titled(track).flatMap(titleQueries))];
+}
+
+function titleQueries(track) {
   const song = withoutNotes(track.title).replace(/\s+/gu, " ").trim();
   const artist = String(track.artist ?? "")
     .split(/\s+/u)
@@ -293,8 +308,9 @@ export function searchQueries(track) {
 
 // The last resort for a long title nothing was found under: the artist with its first words. Catalogues join two songs as
 // "A and B" and spell the second differently, and Tidal answers nothing unless every word matches. The judge still decides.
-export function shortQuery(track) {
-  const [full] = searchQueries(track);
+export function shortQuery(request) {
+  const track = titled(request).at(-1);
+  const [full] = titleQueries(track);
   const song = withoutNotes(track.title).replace(/\s+/gu, " ").trim();
   const start = song.split(/\s+(?:and|&)\s+/iu)[0].split(" ").slice(0, 3).join(" ");
   if (!full || start === song) return null;
@@ -307,12 +323,12 @@ export function explainMiss(track, candidates, config = {}) {
   const list = (candidates ?? []).filter(Boolean);
   const mine = list.filter((candidate) => namesArtist(track.artist, candidate.artists));
   if (!mine.length) return { returned: list.length, byArtist: 0, closest: null };
-  const want = songWords(track.title);
+  const wants = titled(track).map((request) => songWords(request.title));
   const wantedSeconds = Number(track.durationMs) > 0 ? track.durationMs / 1000 : null;
   const scored = mine.map((candidate) => ({
     candidate,
     verdict: judge(track, candidate, config),
-    share: coverage(want, songWords(candidate.title)).share,
+    share: Math.max(...wants.map((want) => coverage(want, songWords(candidate.title)).share)),
     gap: wantedSeconds == null ? 0 : Math.abs((Number(candidate.duration) || 0) - wantedSeconds),
   }));
   scored.sort((a, b) => b.share - a.share || a.gap - b.gap);

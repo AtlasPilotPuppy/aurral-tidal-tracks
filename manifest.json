@@ -1,7 +1,7 @@
 {
   "id": "tidal-tracks",
   "name": "Tidal (single tracks)",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "api": 1,
   "description": "Gets a single track from Tidal through your Tidarr when Aurral's album search missed it. It matches the recording, not the title: notes like \"Remastered 2006\" are ignored, a live, demo or Atmos take is refused, and a length that disagrees is refused.",
   "uses": [

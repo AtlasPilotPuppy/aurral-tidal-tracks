@@ -213,3 +213,12 @@ test("a film named after a dash is a note: it is left out of the search and out 
   // A dash inside a title is not a note: every word of it stays in the search.
   assert.deepEqual(searchQueries({ artist: "Bhimsen Joshi", title: "Raga - Marwa - Guru Bin Gyan" }), ["Bhimsen Joshi Raga Marwa Guru Bin Gyan", "Raga Marwa Guru Bin Gyan"]);
 });
+
+// The title in the request's own script is one Tidal does not list; Aurral sends the recording's other titles with it.
+test("a track is searched and matched under its other titles (मेरी यादमें / Meri Yaad Mein, 182 s)", () => {
+  const request = { ...ask("Talat Mahmood", "मेरी यादमें तुम न आंसु बहाना", null, 182), titleAliases: ["Meri Yaad Mein Tum Na Ansoo Bahana"] };
+  assert.ok(searchQueries(request).includes("Talat Mahmood Meri Yaad Mein Tum Na Ansoo Bahana"));
+  const [picked] = pickCandidates(request, [tidal(78598518, "Meri Yaad Mein Tum Na Ansoo Bahana", "Talat Mahmood", "Madhosh", 181, { audioQuality: "LOSSLESS" })]);
+  assert.equal(picked?.how, "title");
+  assert.equal(picked.candidate.id, 78598518);
+});
